@@ -93,16 +93,85 @@ class NCExportTestCase(unittest.TestCase):
         return (min(b[0] for b in bounds), min(b[1] for b in bounds),
                 max(b[2] for b in bounds), max(b[3] for b in bounds))
 
-    def test_comments_only_add_lines_at_the_top(self):
+    def test_comments_leave_the_gcode_unchanged(self):
         job = self.isolation_job()
         with_comments = self.export(job, "a.nc", comments=True)
         plain = self.export(job, "b.gcode", comments=False)
         self.assertNotIn("(Name:", plain)
-        self.assertTrue(with_comments.endswith(plain))
-        header = with_comments[:-len(plain)].splitlines()
-        self.assertTrue(all(l == "" or (l.startswith("(") and l.endswith(")")
-                                        and l.count("(") == 1 and l.count(")") == 1)
-                            for l in header))
+        self.assertNotIn("(Spindle off)", plain)  # Plain G-code has no explanations
+
+        # Without its comments, the .nc file is the plain G-code
+        lines = with_comments.splitlines()
+        body = [re.sub(r" \([^()]*\)$", "", l) for l in lines]
+        body = [l for l in body if not (l.startswith("(") and not l.startswith("(MSG"))]
+        self.assertEqual(body[-len(plain.splitlines()):], plain.splitlines())
+
+        # Each comment is closed on its line, never nested, and lines stay short
+        for line in lines:
+            self.assertLessEqual(line.count("("), 1, line)
+            self.assertEqual(line.count("("), line.count(")"), line)
+            self.assertLessEqual(len(line), 80, line)
+
+    def explained(self, text):
+        """{command: explanation} of the commented commands, first of each."""
+        found = {}
+        for line in text.splitlines():
+            m = re.match(r"^([^(]+?) \(([^()]*)\)$", line)
+            if m:
+                found.setdefault(m.group(1), m.group(2))
+        return found
+
+    def test_routing_commands_are_explained(self):
+        job = self.isolation_job()
+        text = self.export(job, "explained.nc", comments=True)
+        notes = self.explained(text)
+        travel = self.fc.collection.get_by_name('simple1.gbr_iso').options["travelz"]
+        for command, note in (("G20", "Units: inches"),
+                              ("G90", "Absolute coordinates"),
+                              ("G94", "Feed rates in in per minute"),
+                              ("M5", "Spindle off"),
+                              ("G00 X0.0000 Y0.0000", "Go to X0 Y0 for the tool change"),
+                              ("T1", "Select tool 1"),
+                              ("M6", "Tool change"),
+                              ("M0", "Pause: fit the new bit, re-zero Z, then resume"),
+                              ("M03 S10000", "Spindle on, clockwise, 10000 RPM"),
+                              ("G00 Z%.4f" % travel, "Down to travel height"),
+                              ("G01 Z%.4f" % (-0.1 / INCH), "Plunge to cut depth Z%g" % float("%.4f" % (-0.1 / INCH))),
+                              ("F%.2f" % (60.0 / INCH), "Plunge rate %g in/min" % float("%.2f" % (60.0 / INCH))),
+                              ("F%.2f" % (200.0 / INCH), "Cutting feed rate %g in/min" % float("%.2f" % (200.0 / INCH))),
+                              ("M05", "Spindle off")):
+            self.assertEqual(notes.get(command), note, command)
+        lines = text.splitlines()
+        change = "G00 Z%.4f" % (15.0 / INCH)
+        self.assertIn(change + " (Lift to tool change height)", lines)
+        self.assertIn(change + " (Lift again: Z may have been re-zeroed)", lines)
+        self.assertIn(change + " (Lift clear: end of job)", lines)
+        self.assertIn("G00 X0.0000 Y0.0000 (Return to X0 Y0: end of job)", lines)
+        self.assertIn("G00 Z%.4f (Lift to travel height)" % travel, lines)
+        rapids = [l for l in lines if l.endswith("(Rapid to start of next cut)")]
+        plunges = [l for l in lines if "(Plunge to cut depth" in l]
+        self.assertEqual(len(rapids), len(plunges))
+        # Moves along a cut are left as they are
+        self.assertTrue(all("(" not in l for l in lines if l.startswith("G01 X")))
+
+    def test_drilling_commands_are_explained(self):
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        exc = self.fc.collection.get_by_name('case1.drl')
+        self.fc.collection.set_active('case1.drl')
+        exc.ui.tools_table.selectAll()
+        exc.on_create_cncjob_button_click()
+        job = self.wait_for('case1.drl_cnc')
+        lines = self.export(job, "drill.nc", comments=True).splitlines()
+        holes = [l for l in lines if l.startswith("G01 Z-")]
+        self.assertEqual(len(holes), len(exc.drills))
+        self.assertTrue(all(l.endswith("(Drill to Z%g)" % float(l.split()[1][1:])) for l in holes))
+        self.assertEqual(sum(l.endswith("(Rapid to next hole)") for l in lines), len(exc.drills))
+        # Only the very last lift ends the job; those before tool changes don't
+        ends = [i for i, l in enumerate(lines) if l.endswith("(Lift clear: end of job)")]
+        self.assertEqual(len(ends), 1)
+        self.assertGreater(ends[0], max(i for i, l in enumerate(lines) if l.startswith("M6")))
+        changes = sum(l.startswith("M6 ") for l in lines)
+        self.assertEqual(sum(l.endswith("(Lift to tool change height)") for l in lines), changes)
 
     def test_drilling_comments_list_each_bit(self):
         for bit in self.library.drill_bits():
@@ -279,7 +348,7 @@ class NCExportTestCase(unittest.TestCase):
         job.export_gcode(path, comments=True)
         with open(path) as f:
             text = f.read()
-        self.assertIn("G00 X0.0619 Y0.5181\n", text)
+        self.assertIn("G00 X0.0619 Y0.5181 (Rapid to start of next cut)\n", text)
         self.assertIn("G01 X1.0000 Y2.0000 F100\n", text)
         self.assertIn("(MSG, X1Y2)\n", text)  # Comments as they were
 

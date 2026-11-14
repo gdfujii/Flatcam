@@ -115,6 +115,14 @@ cutout and CNC jobs.
   count, plunge rate and speed. The G-code itself is unchanged. Unlike older
   FlatCAM output there is no "MACH3 preprocessor" comment, which never
   matched what was written.
+- **Explained commands in .nc files.** In an "NC file with comments" export,
+  each command that sets up the job, changes the tool, runs the spindle,
+  changes height, starts a cut or hole, or ends the job gets a comment
+  after it saying what it does, for example `M0 (Pause: fit the new bit,
+  re-zero Z, then resume)` or `G01 Z-1.8000 (Drill to Z-1.8)`. Moves along a
+  cut are left bare. The G-code is otherwise unchanged, comments are never
+  nested, and no line exceeds 80 characters. Plain "G-Code" exports have no
+  comments.
 - **Plain ASCII output.** Exported files contain only plain ASCII. A `°` in
   a tool name, written as a single non-ASCII byte, made the Cubiko hang. It
   is now written as `deg`, other accented or special characters are

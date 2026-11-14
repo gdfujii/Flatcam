@@ -1418,10 +1418,91 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
 
             yield line
 
+    def annotate_gcode(self, gcode):
+        """
+        ``gcode`` with a comment after each command that sets up the job,
+        changes the tool, runs the spindle, changes height, starts a cut
+        or hole, or ends the job, saying what it does. Cutting moves along a
+        path are left as they are.
+        """
+        u = self.units.lower()
+        drilling = (self.job_info or {}).get("type") == "Excellon"
+
+        lines = gcode.split("\n")
+        code = [re.sub(r'\(.*?\)', '', l).strip() for l in lines]
+        words = [dict((k, float(v)) for k, v in re.findall(r'([A-Z])\s*(-?[\d.]+)', c)) for c in code]
+
+        def neighbour(i, step):
+            """Words of the nearest command before (step -1) or after (step 1) line i."""
+            j = i + step
+            while 0 <= j < len(code):
+                if code[j]:
+                    return words[j]
+                j += step
+            return {}
+
+        result = []
+        z = None  # Height so far
+        for i, (line, c, w) in enumerate(zip(lines, code, words)):
+            prev, nxt = neighbour(i, -1), neighbour(i, 1)
+            g, m = w.get("G"), w.get("M")
+            xy = "X" in w or "Y" in w
+            note = None
+
+            if c in ("G20", "G21"):
+                note = "Units: %s" % ("inches" if c == "G20" else "millimetres")
+            elif c == "G90":
+                note = "Absolute coordinates"
+            elif c == "G94":
+                note = "Feed rates in %s per minute" % u
+            elif m == 5:
+                note = "Spindle off"
+            elif m == 3:
+                note = "Spindle on, clockwise" + (", %d RPM" % w["S"] if "S" in w else "")
+            elif m == 6:
+                note = "Tool change"
+            elif m == 0:
+                note = "Pause: fit the new bit, re-zero Z, then resume"
+            elif "T" in w and g is None and m is None:
+                note = "Select tool %d" % w["T"]
+            elif g == 4 and "P" in w:
+                note = "Wait %g s for the spindle to reach speed" % w["P"]
+            elif "F" in w and set(w) <= {"G", "F"}:
+                plunge = nxt.get("G") == 1 and nxt.get("Z", 0) < 0 and "X" not in nxt
+                kind = ("Drilling" if drilling else "Plunge") if plunge else                     ("Feed" if drilling else "Cutting feed")
+                note = "%s rate %g %s/min" % (kind, w["F"], u)
+            elif g == 0 and "Z" in w and not xy:
+                if prev.get("M") == 0:
+                    note = "Lift again: Z may have been re-zeroed"
+                elif nxt.get("X") == 0 and nxt.get("Y") == 0 and prev.get("M") == 5:
+                    note = "Lift to tool change height"
+                elif nxt.get("M") == 5 and not any(v.get("M") == 6 for v in words[i:]):
+                    note = "Lift clear: end of job"
+                elif z is not None and w["Z"] < z:
+                    note = "Down to travel height"
+                elif z is not None and z < 0:
+                    note = "Lift to travel height"
+            elif g == 0 and xy and "Z" not in w:
+                if w.get("X") == 0 and w.get("Y") == 0:
+                    if "T" in nxt:
+                        note = "Go to X0 Y0 for the tool change"
+                    elif not nxt:
+                        note = "Return to X0 Y0: end of job"
+                else:
+                    note = "Rapid to next hole" if drilling else "Rapid to start of next cut"
+            elif g == 1 and "Z" in w and not xy and w["Z"] < 0:
+                note = ("Drill to Z%g" if drilling else "Plunge to cut depth Z%g") % w["Z"]
+
+            if "Z" in w:
+                z = w["Z"]
+            result.append("%s (%s)" % (line.rstrip(), gcode_comment_text(note)) if note else line)
+        return "\n".join(result)
+
     def export_gcode(self, filename, preamble='', postamble='', processor='', comments=False):
         """
         Saves the G-code to ``filename``, with the job described in comments
-        at the top if ``comments`` (see header_comments()).
+        at the top if ``comments`` (see header_comments()), and comments
+        saying what its commands do (see annotate_gcode()).
         """
 
         lines = StringIO(self.gcode)
@@ -1438,7 +1519,10 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             text += "\n".join(self.header_comments()) + "\n"
         # Jobs generated (or saved in projects) before coordinates were
         # spaced are spaced now
-        text += preamble + "\n" + gcode_spaced("".join(lines)) + postamble
+        body = gcode_spaced("".join(lines))
+        if comments:
+            body = self.annotate_gcode(body)
+        text += preamble + "\n" + body + postamble
 
         # Plain ASCII only, typed-in text included: machine controllers can
         # hang on anything else
@@ -1865,20 +1949,22 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
             job_obj.spindlespeed = spindlespeed
             set_job_end(job_obj, self.app.tool_library.end_settings(self.units))
             job_obj.segment_length = segmentlength
-            job_obj.job_info = {"type": "Geometry", "source": self.options["name"],
-                                "tool": self.options["toolname"], "tooldia": tooldia,
-                                "multidepth": bool(multidepth), "depthperpass": depthperpass}
-            app_obj.progress.emit(40)
-            # TODO: The tolerance should not be hard coded. Just for testing.
             # Start with a tool change at the job's end height, so the bit
             # can be fitted and Z zeroed for it
+            toolchangez = max(job_obj.z_end or z_move, z_move)
+            job_obj.job_info = {"type": "Geometry", "source": self.options["name"],
+                                "tool": self.options["toolname"], "tooldia": tooldia,
+                                "multidepth": bool(multidepth), "depthperpass": depthperpass,
+                                "toolchangez": toolchangez}
+            app_obj.progress.emit(40)
+            # TODO: The tolerance should not be hard coded. Just for testing.
             job_obj.generate_from_geometry_2(self,
                                              tooldia=tooldia,
                                              multidepth=multidepth,
                                              depthpercut=depthperpass,
                                              tolerance=0.0005,
                                              toolchange=True,
-                                             toolchangez=max(job_obj.z_end or z_move, z_move),
+                                             toolchangez=toolchangez,
                                              toolname=self.options["toolname"] or None)
 
             app_obj.progress.emit(50)
