@@ -92,9 +92,12 @@ cutout and CNC jobs.
     change Z.
   - The spindle only starts once the first tool is fitted.
   - The bit to fit is also named in a comment on the pause line itself,
-    for example `M0 (Fit T2 Drill 0.6mm, zero Z, resume)`, in every export.
-    Controllers that ignore `(MSG, …)` but show the line they are paused on,
-    as the Cubiko may, still show it.
+    for example `M0 (Fit T2 Drill 0.6mm, zero Z, resume)`, for controllers
+    that ignore `(MSG, …)` but show the line they are paused on.
+  - The Genmitsu Cubiko shows none of these messages, only a "Hold"
+    indicator. Tested formats: `(MSG, …)`, a comment on the `M0` line, a
+    plain or `;` comment before it, `M0 ; …` and `M117`. Read the order of
+    the bits from the comments at the top of the file before starting.
 - **Spaced G-code.** Exported files always separate G-code words
   (`G01 X1.0000 Y2.0000`), including jobs generated or saved in a project
   with the old run-together format.
@@ -110,23 +113,25 @@ cutout and CNC jobs.
   between the ends and then jumps when the next line starts. Keep the length
   below the map's probe spacing; shorter pieces run slower. New objects take
   the Tool tab's setting.
-- **Commented .nc files.** The CNC job's Export G-Code dialog offers
-  "NC file with comments (*.nc)" (the default), "G-Code" and "All files".
-  An .nc file starts with comments describing the job: name, source object,
-  units, date, tool and cut width, feed and plunge rates, Z cut/travel/end,
-  end position, max cut length, the X and Y range of the cuts and the
-  spindle speed. Drilling jobs list each drill bit with its size, hole
-  count, plunge rate and speed. The G-code itself is unchanged. Unlike older
-  FlatCAM output there is no "MACH3 preprocessor" comment, which never
-  matched what was written.
-- **Explained commands in .nc files.** In an "NC file with comments" export,
-  each command that sets up the job, changes the tool, runs the spindle,
-  changes height, starts a cut or hole, or ends the job gets a comment
-  after it saying what it does, for example `M0 (Pause: fit the new bit,
-  re-zero Z, then resume)` or `G01 Z-1.8000 (Drill to Z-1.8)`. Moves along a
-  cut are left bare. The G-code is otherwise unchanged, comments are never
-  nested, and no line exceeds 80 characters. Plain "G-Code" exports have no
-  comments.
+- **Comments in exported files, with a switch.** The CNC job's Selected tab
+  has an **Add comments** checkbox (on by default; the last choice is
+  remembered for new jobs). The Export G-Code dialog's file type ("NC file
+  (*.nc)", "G-Code", "All files") only sets the extension.
+  - Ticked, the file starts with comments describing the job: name, source object,
+    units, date, tool and cut width, feed and plunge rates, Z cut/travel/end,
+    end position, max cut length, the X and Y range of the cuts and the
+    spindle speed. Drilling jobs list each drill bit with its size, hole
+    count, plunge rate and speed. Unlike older FlatCAM output there is no
+    "MACH3 preprocessor" comment, which never matched what was written.
+  - Ticked, each command that sets up the job, changes the tool, runs the
+    spindle, changes height, starts a cut or hole, or ends the job gets a
+    comment after it saying what it does, for example `M5 (Spindle off)` or
+    `G01 Z-1.8000 (Drill to Z-1.8)`. Moves along a cut are left bare.
+    Comments are never nested, and no line exceeds 80 characters.
+  - Unticked, the file has none of FlatCAM's comments: no header, no
+    explanations, no `(MSG, …)` lines and nothing on the `M0` pause. Text
+    typed into Prepend or Append is written as typed.
+  - Either way the G-code commands are the same.
 - **Plain ASCII output.** Exported files contain only plain ASCII. A `°` in
   a tool name, written as a single non-ASCII byte, made the Cubiko hang. It
   is now written as `deg`, other accented or special characters are

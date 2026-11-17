@@ -104,6 +104,20 @@ def gcode_spaced(text):
     return "".join(parts)
 
 
+def gcode_without_comments(text):
+    """
+    ``text`` with its G-code comments, "(...)" and from ";" to the end of a
+    line, taken out. Lines that held only a comment are left out; blank
+    lines are kept.
+    """
+    lines = []
+    for line in text.split("\n"):
+        bare = re.sub(r'\([^)\n]*\)?|;.*', '', line).rstrip()
+        if bare or not line.strip():
+            lines.append(bare)
+    return "\n".join(lines)
+
+
 def gcode_comment_text(text):
     """
     ``text`` made safe inside a one-line G-code comment: plain ASCII, on one

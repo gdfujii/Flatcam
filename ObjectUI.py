@@ -274,6 +274,22 @@ class CNCObjectUI(ObjectUI):
         grid1.addWidget(dwelltime, 1, 0)
         grid1.addWidget(self.dwelltime_entry, 1, 1)
 
+        # Comments
+        commentslabel = QtWidgets.QLabel('Add comments:')
+        commentslabel.setToolTip(
+            "Add FlatCAM's comments to the file:\n"
+            "a header describing the job, an\n"
+            "explanation after each setup, tool\n"
+            "change, spindle and height command,\n"
+            "and the tool change messages.\n"
+            "Unticked, the file has no comments\n"
+            "except those typed into Prepend or\n"
+            "Append. Remembered for new jobs."
+        )
+        self.comments_cb = FCCheckBox()
+        grid1.addWidget(commentslabel, 2, 0)
+        grid1.addWidget(self.comments_cb, 2, 1)
+
         # GO Button
         self.export_gcode_button = QtWidgets.QPushButton('Export G-Code')
         self.export_gcode_button.setToolTip(

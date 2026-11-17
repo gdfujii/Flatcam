@@ -1245,11 +1245,12 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             "append": "",
             "prepend": "",
             "dwell": False,
-            "dwelltime": 1
+            "dwelltime": 1,
+            "comments": True  # FlatCAM's comments in exported files
         })
 
         # What the job was made from and with, for the comments at the top
-        # of an exported .nc file. Set by the objects that make jobs.
+        # of an exported file. Set by the objects that make jobs.
         self.job_info = None
 
         # Attributes to be included in serialization
@@ -1272,12 +1273,22 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             "prepend": self.ui.prepend_text,
             "postprocess": self.ui.process_script,
             "dwell": self.ui.dwell_cb,
-            "dwelltime": self.ui.dwelltime_entry
+            "dwelltime": self.ui.dwelltime_entry,
+            "comments": self.ui.comments_cb
         })
 
         self.ui.plot_cb.stateChanged.connect(self.on_plot_cb_click)
         self.ui.updateplot_button.clicked.connect(self.on_updateplot_button_click)
         self.ui.export_gcode_button.clicked.connect(self.on_exportgcode_button_click)
+        self.ui.comments_cb.stateChanged.connect(self.on_comments_cb_click)
+
+    def on_comments_cb_click(self, *args):
+        if self.muted_ui:
+            return
+        self.read_form_item('comments')
+        # Remembered for new jobs
+        self.app.defaults["cncjob_comments"] = self.options["comments"]
+        self.app.options["cncjob_comments"] = self.options["comments"]
 
     def on_updateplot_button_click(self, *args):
         """
@@ -1300,19 +1311,17 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             self.app.inform.emit("Export G-Code cancelled.")
             return
 
-        # An .nc file gets comments describing the job at the top
-        comments = selected == self.NC_FILTER
-        if comments and not os.path.splitext(filename)[1]:
+        if selected == self.NC_FILTER and not os.path.splitext(filename)[1]:
             filename += ".nc"
 
         preamble = str(self.ui.prepend_text.get_value())
         postamble = str(self.ui.append_text.get_value())
         processor = str(self.ui.process_script.get_value())
 
-        self.export_gcode(filename, preamble=preamble, postamble=postamble, processor=processor,
-                          comments=comments)
+        # Comments as set by the "Add comments" box, whatever the file type
+        self.export_gcode(filename, preamble=preamble, postamble=postamble, processor=processor)
 
-    NC_FILTER = "NC file with comments (*.nc)"
+    NC_FILTER = "NC file (*.nc)"
     EXPORT_FILTERS = [NC_FILTER, "G-Code (*.gcode *.ngc *.tap *.txt)", "All files (*)"]
 
     def header_comments(self):
@@ -1500,12 +1509,16 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             result.append("%s (%s)" % (line.rstrip(), gcode_comment_text(note)) if note else line)
         return "\n".join(result)
 
-    def export_gcode(self, filename, preamble='', postamble='', processor='', comments=False):
+    def export_gcode(self, filename, preamble='', postamble='', processor='', comments=None):
         """
-        Saves the G-code to ``filename``, with the job described in comments
-        at the top if ``comments`` (see header_comments()), and comments
-        saying what its commands do (see annotate_gcode()).
+        Saves the G-code to ``filename``. With ``comments`` (default: the
+        "Add comments" option), the job is described in comments at the top
+        (see header_comments()) and its commands are explained (see
+        annotate_gcode()). Without, the G-code has none of FlatCAM's comments;
+        ``preamble`` and ``postamble`` are written as given either way.
         """
+        if comments is None:
+            comments = self.options.get("comments", True)
 
         lines = StringIO(self.gcode)
 
@@ -1524,6 +1537,8 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         body = gcode_spaced("".join(lines))
         if comments:
             body = self.annotate_gcode(body)
+        else:
+            body = gcode_without_comments(body)
         text += preamble + "\n" + body + postamble
 
         # Plain ASCII only, typed-in text included: machine controllers can
