@@ -100,11 +100,15 @@ class NCExportTestCase(unittest.TestCase):
         self.assertNotIn("(Name:", plain)
         self.assertNotIn("(Spindle off)", plain)  # Plain G-code has no explanations
 
-        # Without its comments, the .nc file is the plain G-code
+        # Without their comments after commands, the .nc file is the plain
+        # G-code. Only the pause has one in both.
+        def bare(lines):
+            return [re.sub(r" \([^()]*\)$", "", l) for l in lines]
         lines = with_comments.splitlines()
-        body = [re.sub(r" \([^()]*\)$", "", l) for l in lines]
-        body = [l for l in body if not (l.startswith("(") and not l.startswith("(MSG"))]
-        self.assertEqual(body[-len(plain.splitlines()):], plain.splitlines())
+        body = [l for l in bare(lines) if not (l.startswith("(") and not l.startswith("(MSG"))]
+        plain_lines = plain.splitlines()
+        self.assertEqual(body[-len(plain_lines):], bare(plain_lines))
+        self.assertEqual([l for l in plain_lines if " (" in l], ["M0 (Fit T1 End mill [0.8mm], zero Z, resume)"])
 
         # Each comment is closed on its line, never nested, and lines stay short
         for line in lines:
@@ -133,7 +137,6 @@ class NCExportTestCase(unittest.TestCase):
                               ("G00 X0.0000 Y0.0000", "Go to X0 Y0 for the tool change"),
                               ("T1", "Select tool 1"),
                               ("M6", "Tool change"),
-                              ("M0", "Pause: fit the new bit, re-zero Z, then resume"),
                               ("M03 S10000", "Spindle on, clockwise, 10000 RPM"),
                               ("G00 Z%.4f" % travel, "Down to travel height"),
                               ("G01 Z%.4f" % (-0.1 / INCH), "Plunge to cut depth Z%g" % float("%.4f" % (-0.1 / INCH))),
@@ -143,6 +146,8 @@ class NCExportTestCase(unittest.TestCase):
             self.assertEqual(notes.get(command), note, command)
         lines = text.splitlines()
         change = "G00 Z%.4f" % (15.0 / INCH)
+        # The pause already names the bit, and gets no second comment
+        self.assertIn("M0 (Fit T1 End mill [0.8mm], zero Z, resume)", lines)
         self.assertIn(change + " (Lift to tool change height)", lines)
         self.assertIn(change + " (Lift again: Z may have been re-zeroed)", lines)
         self.assertIn(change + " (Lift clear: end of job)", lines)
@@ -313,7 +318,8 @@ class NCExportTestCase(unittest.TestCase):
         self.assertEqual(gcode[:19], [
             "G20", "G90", "G94", "", "G01 F%.2f" % (200.0 / INCH), "",
             "M5", change, "G00 X0.0000 Y0.0000", "T1", "M6",
-            "(MSG, Change to End mill [0.8mm], Tool Dia = %.4f)" % dia, "M0", change, "",
+            "(MSG, Change to End mill [0.8mm], Tool Dia = %.4f)" % dia,
+            "M0 (Fit T1 End mill [0.8mm], zero Z, resume)", change, "",
             "M03 S10000", "G00 Z%.4f" % travel, "G01 F%.2f" % (200.0 / INCH),
             gcode[18]])
         self.assertTrue(gcode[18].startswith("G00 X"))  # Then off to the first cut
@@ -336,7 +342,8 @@ class NCExportTestCase(unittest.TestCase):
         for i, bit in zip(changes, bits):
             self.assertEqual(gcode[i - 4:i], ["M5", change, "G00 X0.0000 Y0.0000", "T%s" % bit["tool"]])
             self.assertEqual(gcode[i + 1], "(MSG, Change to %s, Tool Dia = %.4f)" % (bit["name"], bit["dia"]))
-            self.assertEqual(gcode[i + 2:i + 5], ["M0", change, ""])
+            self.assertEqual(gcode[i + 2:i + 5], ["M0 (Fit T%s %s, zero Z, resume)" % (bit["tool"], bit["name"]),
+                                                  change, ""])
             self.assertTrue(gcode[i + 5].startswith("M03"))
         # The spindle only starts after the first bit is fitted
         self.assertFalse(any(l.startswith("M03") for l in gcode[:changes[0]]))

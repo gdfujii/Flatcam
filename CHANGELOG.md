@@ -91,6 +91,10 @@ cutout and CNC jobs.
     smallest first), the first bit included, at the Excellon object's tool
     change Z.
   - The spindle only starts once the first tool is fitted.
+  - The bit to fit is also named in a comment on the pause line itself,
+    for example `M0 (Fit T2 Drill 0.6mm, zero Z, resume)`, in every export.
+    Controllers that ignore `(MSG, …)` but show the line they are paused on,
+    as the Cubiko may, still show it.
 - **Spaced G-code.** Exported files always separate G-code words
   (`G01 X1.0000 Y2.0000`), including jobs generated or saved in a project
   with the old run-together format.

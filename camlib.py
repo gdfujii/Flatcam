@@ -3275,16 +3275,22 @@ class CNCjob(Geometry):
         ``toolchangez``, go to X0 Y0, select the tool (T, M6), show a message
         and pause (M0) for the operator to change the bit and re-zero Z, then
         start the spindle and go down to the travel height.
+
+        The bit to fit is given twice: in a (MSG, ...) comment, which senders
+        such as Mach3, LinuxCNC and some GRBL senders show, and in a comment on
+        the M0 line itself, for controllers that only show the line they are
+        paused on.
         """
-        what = "%s, Tool Dia = %.4f" % (gcode_comment_text(name), dia) if name \
-            else "Tool Dia = %.4f" % dia
+        name = gcode_comment_text(name)[:30] if name else None
+        what = "%s, Tool Dia = %.4f" % (name, dia) if name else "Tool Dia = %.4f" % dia
         gcode = "M5\n"  # Spindle stop
         gcode += "G00 Z%.4f\n" % toolchangez
         gcode += ("G00 " + CNCjob.defaults["coordinate_format"] + "\n") % (0, 0)
         gcode += "T%d\n" % number  # Tool slot (for an automatic tool changer)
         gcode += "M6\n"  # Tool change
         gcode += "(MSG, Change to %s)\n" % what
-        gcode += "M0\n"  # Pause until the operator resumes
+        # Pause until the operator resumes
+        gcode += "M0 (Fit T%d %s, zero Z, resume)\n" % (number, name or "dia %.4f" % dia)
         gcode += "G00 Z%.4f\n\n" % toolchangez  # Z may have been re-zeroed: lift again
         gcode += self.spindle_gcode(spindlespeed)
         gcode += "G00 Z%.4f\n" % self.z_move  # Down to travel height

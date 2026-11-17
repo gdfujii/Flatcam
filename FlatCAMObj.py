@@ -1449,7 +1449,9 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             xy = "X" in w or "Y" in w
             note = None
 
-            if c in ("G20", "G21"):
+            if "(" in line:
+                pass  # Already explained: a second comment would make it unreadable
+            elif c in ("G20", "G21"):
                 note = "Units: %s" % ("inches" if c == "G20" else "millimetres")
             elif c == "G90":
                 note = "Absolute coordinates"
