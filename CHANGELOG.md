@@ -128,10 +128,20 @@ cutout and CNC jobs.
     comment after it saying what it does, for example `M5 (Spindle off)` or
     `G01 Z-1.8000 (Drill to Z-1.8)`. Moves along a cut are left bare.
     Comments are never nested, and no line exceeds 80 characters.
-  - Unticked, the file has none of FlatCAM's comments: no header, no
-    explanations, no `(MSG, …)` lines and nothing on the `M0` pause. Text
-    typed into Prepend or Append is written as typed.
+  - Unticked, the file has none of FlatCAM's comments (no header, no
+    explanations, nothing on the `M0` pause) except the `(MSG, …)` message
+    at each tool change. Text typed into Prepend or Append is written as
+    typed.
   - Either way the G-code commands are the same.
+- **One file per drill bit.** A drilling job with more than one bit has a
+  **File per drill bit** checkbox on its Selected tab (off by default; the
+  last choice is remembered). Ticked, Export G-Code writes one file per bit,
+  named after the chosen file and the bit, for example
+  `Axis - NC Drill - T2 Drill 0.6mm.nc`. Each file is complete: set-up, its
+  tool change and pause, its holes and the job end. With comments, its header
+  says which file of how many it is and lists only its bit. They need no
+  messages, so without comments they have none at all. Unticked, the job is
+  one file with a tool change, and a `(MSG, …)` message, for each bit.
 - **Plain ASCII output.** Exported files contain only plain ASCII. A `°` in
   a tool name, written as a single non-ASCII byte, made the Cubiko hang. It
   is now written as `deg`, other accented or special characters are

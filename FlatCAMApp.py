@@ -330,6 +330,7 @@ class App(QtCore.QObject):
             "cncjob_dwell": True,
             "cncjob_dwelltime": 1,
             "cncjob_comments": True,  # FlatCAM's comments in exported G-code
+            "cncjob_split_drills": False,  # Drilling jobs saved as one file per drill bit
             "background_timeout": 300000,  # Default value == 5 minutes
             "verbose_error_level": 0,  # Shell verbosity 0 = default
                                        # (python trace only for unknown errors),
@@ -469,6 +470,7 @@ class App(QtCore.QObject):
             "cncjob_prepend": "",
             "cncjob_append": "",
             "cncjob_comments": True,
+            "cncjob_split_drills": False,
             "background_timeout": 300000,  # Default value == 5 minutes
             "verbose_error_level": 0,  # Shell verbosity:
                                        # 0 = default(python trace only for unknown errors),

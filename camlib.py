@@ -104,18 +104,42 @@ def gcode_spaced(text):
     return "".join(parts)
 
 
-def gcode_without_comments(text):
+def gcode_without_comments(text, keep_msg=False):
     """
     ``text`` with its G-code comments, "(...)" and from ";" to the end of a
     line, taken out. Lines that held only a comment are left out; blank
-    lines are kept.
+    lines are kept. With ``keep_msg``, "(MSG, ...)" message lines are kept.
     """
     lines = []
     for line in text.split("\n"):
+        if keep_msg and re.match(r'\s*\(MSG\b', line):
+            lines.append(line.rstrip())
+            continue
         bare = re.sub(r'\([^)\n]*\)?|;.*', '', line).rstrip()
         if bare or not line.strip():
             lines.append(bare)
     return "\n".join(lines)
+
+
+def gcode_cut_extents(text):
+    """
+    (xmin, ymin, xmax, ymax) of the points ``text`` cuts or drills at (where
+    the tool is below Z0), or None if it has none.
+    """
+    x = y = 0.0
+    z = None
+    points = []
+    for line in text.split("\n"):
+        words = dict(re.findall(r'([XYZ])\s*(-?[\d.]+)', re.sub(r'\(.*?\)|;.*', '', line)))
+        x, y = float(words.get("X", x)), float(words.get("Y", y))
+        if "Z" in words:
+            z = float(words["Z"])
+        if words and z is not None and z < 0:
+            points.append((x, y))
+    if not points:
+        return None
+    return (min(p[0] for p in points), min(p[1] for p in points),
+            max(p[0] for p in points), max(p[1] for p in points))
 
 
 def gcode_comment_text(text):
@@ -3160,13 +3184,18 @@ class CNCjob(Geometry):
         # a controller's height map correct Z all along the cut.
         self.segment_length = None
 
+        # A drilling job's G-code in parts: {"start": str, "tools": [{"tool",
+        # "name", "dia", "gcode"}], "end": str}, so it can be saved as one
+        # file per tool. None for other jobs.
+        self.gcode_parts = None
+
         # Attributes to be included in serialization
         # Always append to it because it carries contents
         # from Geometry.
         self.ser_attrs += ['kind', 'z_cut', 'z_move', 'feedrate', 'tooldia',
                            'gcode', 'input_geometry_bounds', 'gcode_parsed',
                            'steps_per_circ', 'zdownrate', 'spindlespeed', 'z_end',
-                           'return_to_origin', 'segment_length']
+                           'return_to_origin', 'segment_length', 'gcode_parts']
 
     def convert_units(self, units):
         factor = Geometry.convert_units(self, units)
@@ -3241,17 +3270,21 @@ class CNCjob(Geometry):
         up = "G00 Z%.4f\n" % self.z_move  # Rapid retract, straight out of the hole
 
         # Initialization
-        gcode = self.start_gcode()
+        start = self.start_gcode()
         if not toolchange:
-            gcode += "G00 Z%.4f\n" % self.z_move  # Move to travel height
-            gcode += self.spindle_gcode(self.spindlespeed)
+            start += "G00 Z%.4f\n" % self.z_move  # Move to travel height
+            start += self.spindle_gcode(self.spindlespeed)
 
+        # The G-code for each tool, kept apart so the job can also be saved
+        # as one file per tool
+        sections = []
         for tool in tools:
 
             # Only if tool has points.
             if tool in points:
                 params = (tool_params or {}).get(tool, {})
                 spindlespeed = params.get("spindlespeed") or self.spindlespeed
+                gcode = ""
 
                 # Tool change sequence (optional)
                 if toolchange:
@@ -3267,7 +3300,12 @@ class CNCjob(Geometry):
                     gcode += t % (x[0], y[0])
                     gcode += down + up
 
-        gcode += self.end_gcode()
+                sections.append({"tool": tool, "name": params.get("name"),
+                                 "dia": exobj.tools[tool]["C"], "gcode": gcode})
+
+        end = self.end_gcode()
+        self.gcode_parts = {"start": start, "tools": sections, "end": end}
+        gcode = start + "".join(s["gcode"] for s in sections) + end
 
         self.gcode = gcode
 

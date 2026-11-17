@@ -290,6 +290,23 @@ class CNCObjectUI(ObjectUI):
         grid1.addWidget(commentslabel, 2, 0)
         grid1.addWidget(self.comments_cb, 2, 1)
 
+        # One file per drill bit
+        splitlabel = QtWidgets.QLabel('File per drill bit:')
+        splitlabel.setToolTip(
+            "Save a drilling job as one file per\n"
+            "drill bit, named after the file you\n"
+            "choose and the bit, e.g.\n"
+            "\"board - T2 Drill 0.6mm.nc\". Change\n"
+            "the bit and zero Z between files.\n"
+            "Unticked, one file with a tool change\n"
+            "and a (MSG, ...) message for each bit.\n"
+            "Only for drilling with more than one\n"
+            "bit. Remembered for new jobs."
+        )
+        self.split_drills_cb = FCCheckBox()
+        grid1.addWidget(splitlabel, 3, 0)
+        grid1.addWidget(self.split_drills_cb, 3, 1)
+
         # GO Button
         self.export_gcode_button = QtWidgets.QPushButton('Export G-Code')
         self.export_gcode_button.setToolTip(
