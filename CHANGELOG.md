@@ -19,6 +19,12 @@ machines such as the Genmitsu Cubiko.
   dropped because nothing used it.
 - Install the requirements with `pip install -r requirements.txt` and start
   the program with `python FlatCAM.py`.
+- **Started by the wrong Python, FlatCAM finds the right one.** Git Bash
+  may find another Python first, such as MSYS2's `python3`, which the
+  `flatcam` launcher (`#!/usr/bin/env python3`) and `python3 FlatCAM.py`
+  then use. Without FlatCAM's libraries, it restarts itself on Windows with
+  Python 3.14 through the `py` launcher. If it can't, it says which Python it
+  was started with and how to start it properly (`py -3.14 FlatCAM.py`).
 - **Restart FlatCAM after updating its code.** A window that was already
   open keeps running the code it started with.
 - Errors inside the program are printed to the console and FlatCAM keeps

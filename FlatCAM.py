@@ -6,11 +6,44 @@
 # MIT Licence                                              #
 ############################################################
 
+import os
+import shutil
+import subprocess
 import sys
 import traceback
 
-from PyQt6 import QtCore, QtWidgets
-from FlatCAMApp import App
+# The Python FlatCAM is installed for. Others on the same computer (such as
+# MSYS2's python3, which Git Bash may find first) lack its libraries.
+PYTHON_VERSION = "3.14"
+
+
+def run_with_installed_python(error):
+    """
+    Called when a library FlatCAM needs can't be imported. On Windows,
+    starts FlatCAM again with the Python it is installed for, through the
+    "py" launcher, and exits with its exit code. Otherwise, or if that Python
+    was already tried, exits with a message saying how to start FlatCAM.
+    """
+    py = shutil.which("py") if sys.platform == "win32" else None
+    if py and not os.environ.get("FLATCAM_RELAUNCHED"):
+        env = dict(os.environ, FLATCAM_RELAUNCHED="1")
+        command = [py, "-" + PYTHON_VERSION, os.path.abspath(sys.argv[0])] + sys.argv[1:]
+        sys.exit(subprocess.call(command, env=env))
+    sys.exit("FlatCAM can't start: %s.\n"
+             "This Python (%s, %s) doesn't have FlatCAM's libraries.\n"
+             "Start FlatCAM with Python %s, for example:\n"
+             "    py -%s FlatCAM.py\n"
+             "or install them for this Python:\n"
+             "    \"%s\" -m pip install -r requirements.txt"
+             % (error, sys.executable, sys.version.split()[0], PYTHON_VERSION,
+                PYTHON_VERSION, sys.executable))
+
+
+try:
+    from PyQt6 import QtCore, QtWidgets
+    from FlatCAMApp import App
+except ModuleNotFoundError as e:
+    run_with_installed_python(e)
 
 
 def debug_trace():
