@@ -77,9 +77,27 @@ class DblSidedTool(FlatCAMTool):
         self.ah_label = QtWidgets.QLabel("Alignment Holes:")
         self.ah_label.setToolTip(
             "Alignment holes (x1, y1), (x2, y2), ... "
-            "on one side of the mirror axis."
+            "on one side of the mirror axis. Type them, "
+            "or click \"Pick on Plot\" and click drill "
+            "holes on the plot."
         )
         form_layout.addRow(self.ah_label, self.alignment_holes)
+
+        ## Picking alignment holes on the plot
+        self.pick_button = QtWidgets.QPushButton("Pick on Plot")
+        self.pick_button.setCheckable(True)
+        self.pick_button.setToolTip(
+            "While pressed, click drill holes on the plot to use them "
+            "as alignment holes: each click takes the nearest hole of "
+            "a shown Excellon object. Click a picked hole again to drop "
+            "it. Pick at least 2, then click again to finish."
+        )
+        self.pick_status = QtWidgets.QLabel()
+        self.pick_status.setWordWrap(True)
+        pick_row = QtWidgets.QHBoxLayout()
+        pick_row.addWidget(self.pick_button)
+        pick_row.addWidget(self.pick_status, 1)
+        form_layout.addRow("", pick_row)
 
         ## Drill diameter for alignment holes
         self.drill_dia = LengthEntry()
@@ -114,12 +132,139 @@ class DblSidedTool(FlatCAMTool):
         ## Signals
         self.create_alignment_hole_button.clicked.connect(self.on_create_alignment_holes)
         self.mirror_object_button.clicked.connect(self.on_mirror)
+        self.pick_button.toggled.connect(self.on_pick_toggled)
 
         self.axis_location.group_toggle_fn = self.on_toggle_pointbox
+
+        # Picking holes on the plot
+        self.click_subscription = None
+        self.marker_axes = None
+        self.picked = []  # (x, y) of the holes picked, in order
 
         ## Initialize form
         self.mirror_axis.set_value('X')
         self.axis_location.set_value('point')
+
+    # Distance (screen pixels) from a click to a hole within which the hole is taken
+    PICK_RADIUS_PX = 10
+
+    def on_pick_toggled(self, picking):
+        """Starts or stops picking alignment holes on the plot."""
+        canvas = self.app.plotcanvas
+        if picking:
+            # Start from the holes already in the entry
+            self.picked = self.typed_holes()
+            self.click_subscription = canvas.mpl_connect('button_press_event', self.on_pick_click)
+            self.show_picked()
+        else:
+            if self.click_subscription is not None:
+                canvas.mpl_disconnect(self.click_subscription)
+                self.click_subscription = None
+            self.clear_markers()
+        self.update_pick_status()
+
+    def typed_holes(self):
+        """The holes in the Alignment Holes entry, [(x, y), ...]. Empty if it can't be read."""
+        text = self.alignment_holes.text().strip()
+        if not text:
+            return []
+        try:
+            holes = eval('[{}]'.format(text))
+            return [(float(x), float(y)) for x, y in holes]
+        except Exception:
+            self.app.inform.emit("[warning] Could not read the alignment holes %r. "
+                                 "Starting an empty list." % text)
+            return []
+
+    def drill_holes(self):
+        """(x, y) of every hole of the Excellon objects shown on the plot."""
+        holes = []
+        for obj in self.app.collection.get_list():
+            if isinstance(obj, FlatCAMExcellon) and obj.options.get("plot", True):
+                holes += [(d["point"].x, d["point"].y) for d in obj.drills]
+        return holes
+
+    def pick_radius(self):
+        """PICK_RADIUS_PX in plot units, at the current zoom."""
+        axes = self.app.plotcanvas.axes
+        xmin, xmax = axes.get_xlim()
+        width_px = axes.get_window_extent().width or 1
+        return self.PICK_RADIUS_PX * (xmax - xmin) / width_px
+
+    def on_pick_click(self, event):
+        # Left button only, while picking: the others pan and zoom
+        if not self.pick_button.isChecked() or event.button != 1 or event.xdata is None:
+            return
+        self.pick_at(event.xdata, event.ydata, self.pick_radius())
+
+    def pick_at(self, x, y, radius):
+        """
+        Adds the drill hole nearest (x, y), within ``radius``, to the
+        alignment holes, or drops it if it is already one of them.
+
+        :return: The hole (x, y), or None if there is none within ``radius``.
+        """
+        holes = self.drill_holes()
+        if not holes:
+            self.app.inform.emit("[warning] No drill holes shown. Open the drill file "
+                                 "(Excellon) and make sure it is plotted.")
+            return None
+        hole = min(holes, key=lambda h: (h[0] - x) ** 2 + (h[1] - y) ** 2)
+        if (hole[0] - x) ** 2 + (hole[1] - y) ** 2 > radius ** 2:
+            self.app.inform.emit("No drill hole there. Click closer to a hole.")
+            return None
+
+        same = [p for p in self.picked if abs(p[0] - hole[0]) < 1e-6 and abs(p[1] - hole[1]) < 1e-6]
+        if same:
+            self.picked.remove(same[0])
+            self.app.inform.emit("Alignment hole removed: (%.4f, %.4f)" % hole)
+        else:
+            self.picked.append(hole)
+            self.app.inform.emit("Alignment hole %d: (%.4f, %.4f)" % ((len(self.picked),) + hole))
+        self.alignment_holes.setText(", ".join("(%.4f, %.4f)" % p for p in self.picked))
+        self.show_picked()
+        self.update_pick_status()
+        return hole
+
+    def update_pick_status(self):
+        if not self.pick_button.isChecked():
+            self.pick_status.setText("")
+        elif len(self.picked) < 2:
+            self.pick_status.setText("%d picked. Click at least %d more drill hole%s."
+                                     % (len(self.picked), 2 - len(self.picked),
+                                        "" if len(self.picked) == 1 else "s"))
+        else:
+            self.pick_status.setText("%d picked. Click \"Pick on Plot\" again when done."
+                                     % len(self.picked))
+
+    def show_picked(self):
+        """Marks and numbers the picked holes on the plot."""
+        canvas = self.app.plotcanvas
+        if self.marker_axes is None or self.marker_axes not in canvas.figure.axes:
+            self.marker_axes = canvas.new_axes("Alignment hole picks")
+        ax = self.marker_axes
+        ax.cla()
+        # Like an object's axes: no decoration, transparent, 1:1
+        ax.set_frame_on(False)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.patch.set_visible(False)
+        ax.set_aspect(1)
+        if self.picked:
+            xs, ys = zip(*self.picked)
+            ax.plot(xs, ys, linestyle="none", marker="o", markersize=14,
+                    markerfacecolor="none", markeredgecolor="red", markeredgewidth=2)
+            for n, (x, y) in enumerate(self.picked, 1):
+                ax.annotate(str(n), (x, y), xytext=(9, 9), textcoords="offset points",
+                            color="red", fontweight="bold")
+        canvas.auto_adjust_axes()
+
+    def clear_markers(self):
+        canvas = self.app.plotcanvas
+        if self.marker_axes is not None and self.marker_axes in canvas.figure.axes:
+            self.marker_axes.remove()
+            canvas.auto_adjust_axes()
+        self.marker_axes = None
 
     def on_create_alignment_holes(self):
         axis = self.mirror_axis.get_value()
@@ -139,15 +284,26 @@ class DblSidedTool(FlatCAMTool):
         dia = self.drill_dia.get_value()
         tools = {"1": {"C": dia}}
 
-        # holes = self.alignment_holes.get_value()
-        holes = eval('[{}]'.format(self.alignment_holes.text()))
+        # Done picking, if picking
+        self.pick_button.setChecked(False)
+        holes = self.typed_holes()
+        if not holes:
+            self.app.inform.emit("[warning] No alignment holes. Type them, or click "
+                                 "\"Pick on Plot\" and click at least 2 drill holes.")
+            return
         drills = []
+        seen = set()
 
         for hole in holes:
             point = Point(hole)
             point_mirror = affinity.scale(point, xscale, yscale, origin=(px, py))
-            drills.append({"point": point, "tool": "1"})
-            drills.append({"point": point_mirror, "tool": "1"})
+            # A hole picked on each side of the axis would otherwise be
+            # drilled twice: once picked, once as the other's mirror image
+            for p in (point, point_mirror):
+                key = (round(p.x, 4), round(p.y, 4))
+                if key not in seen:
+                    seen.add(key)
+                    drills.append({"point": p, "tool": "1"})
 
         def obj_init(obj_inst, app_inst):
             obj_inst.tools = tools

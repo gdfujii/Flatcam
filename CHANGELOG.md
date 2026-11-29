@@ -182,8 +182,21 @@ cutout and CNC jobs.
   tool.
 - Editing the tool table keeps the row you edited in view.
 
+### New: picking alignment holes on the plot
+
+The Double-Sided PCB Tool has a **Pick on Plot** button under Alignment
+Holes. While it is pressed, each left click on the plot takes the nearest
+drill hole of a shown Excellon object (within 10 screen pixels, at any
+zoom) and adds it to Alignment Holes, marked on the plot with a numbered red
+ring. Clicking a picked hole again drops it. A note next to the button
+counts the holes and asks for at least two. Picking continues from holes
+already typed in, and stops when the button is clicked again or the
+alignment drills are created.
+
 ### Fixes
 
+- Showing an object from code, as Mirror Object does, failed to tick its box
+  in the Project list (a leftover of the PyQt6 port).
 - Toolpaths are offset by the tool radius (checked down to the G-code).
   Tests now cover isolation, multi-pass isolation, board cutout, hole
   milling and painting.
@@ -280,10 +293,15 @@ marks that line for the Double-Sided tool.
    - Axis Location: **Box**, and choose the "…_bbox" object. (Or **Point**
      with the point from step 3.)
    - Alignment Holes: two holes **to the left of the board**, for example
-     `(-5, 5), (-5, 28)`
+     `(-5, 5), (-5, 28)`. Or pick holes of the board's own drill file: click
+     **Pick on Plot**, click two or more drill holes on the plot (each click
+     takes the nearest hole of a shown drill file, marked with a numbered
+     red ring; click a ring again to drop it), then click **Pick on Plot**
+     again.
    - Drill diam.: your pin diameter, for example `3.0`
 3. Click **Create Alignment Drill**. "Alignment Drills" has your holes and
-   their mirror images on the right of the board.
+   their mirror images on the other side of the axis. A hole whose mirror
+   image is another picked hole is drilled once.
 
 ### 5. Side 1: top, copper facing up
 

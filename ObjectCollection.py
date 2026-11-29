@@ -185,15 +185,14 @@ class ObjectCollection():
         if key == "plot":
             self.model.blockSignals(True)
             name = obj.options["name"]
-            state = 0 #Qt.Unchecked
+            plotted = obj.options["plot"] == True
+            state = QtCore.Qt.CheckState.Checked if plotted else QtCore.Qt.CheckState.Unchecked
             for index in range(self.model.rowCount()):
                 item = self.model.item(index)
                 if self.object_list[item.row()].options["name"] == name:
-                    if obj.options["plot"] == True:
-                        state = 2 #Qt.Checked
-
                     item.setCheckState(state)
-                    obj.ui.plot_cb.set_value(state)
+                    if obj.ui is not None:
+                        obj.ui.plot_cb.set_value(plotted)
                     break
             self.model.blockSignals(False)
 
