@@ -219,6 +219,15 @@ Untick it to set the axis yourself.
 **Open...** next to Bottom Layer opens the bottom copper Gerber and chooses
 it. Opened after the origin has moved, it is moved by the same amount.
 
+**Drill index holes deeper** (with a depth, 6 mm by default, remembered
+between sessions) drills the alignment holes deeper than the other holes
+when a drill file's CNC job is generated, so the pins sit firmly in the
+spoilboard. Any drill file hole on an alignment hole counts. A hole deeper
+than 3 times its drill's diameter is peck drilled: one diameter deeper each
+time, lifting to travel height to clear the chips and coming back down
+quickly to 0.2 mm above the bottom. The pecks are written as plain moves,
+since GRBL has no G83 cycle. Generate the drill job after picking the holes.
+
 ### Fixes
 
 - Showing an object from code, as Mirror Object does, failed to tick its box
@@ -358,9 +367,10 @@ marks that line for the Double-Sided tool.
    on the copper.
 2. **Alignment holes:** select "Alignment Drills", tick all tools, and
    click **Generate** under Create CNC Job. They must go through the board
-   into the spoilboard so the pins can sit in them. If your drilling depth
-   is only just through the board, deepen it for this job. Export the
-   G-code and run it.
+   into the spoilboard so the pins can sit in them: tick **Drill index
+   holes deeper** in the Double-Sided PCB Tool before generating it. This
+   also deepens index holes that are holes of the board's own drill file.
+   Export the G-code and run it.
 3. **Through holes:** select "Joined drills", tick all tools, generate,
    export and run. At each pause (`M0`), fit the bit the job asks for and
    **set Z0 on the copper again** before resuming.

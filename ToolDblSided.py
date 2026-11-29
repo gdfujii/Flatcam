@@ -1,5 +1,5 @@
 from PyQt6 import QtCore, QtGui, QtWidgets
-from GUIElements import RadioSet, EvalEntry, LengthEntry
+from GUIElements import RadioSet, EvalEntry, LengthEntry, FloatEntry
 from FlatCAMTool import FlatCAMTool
 #from FlatCAMObj import FlatCAMGerber, FlatCAMExcellon
 from FlatCAMObj import *
@@ -137,6 +137,25 @@ class DblSidedTool(FlatCAMTool):
         )
         form_layout.addRow("", self.auto_axis_cb)
 
+        ## Index holes drilled deeper
+        self.index_deeper_cb = QtWidgets.QCheckBox("Drill index holes deeper")
+        self.index_deeper_cb.setToolTip(
+            "When a drill file's CNC job is generated, drill the alignment "
+            "(index) holes to the depth given here instead of the usual "
+            "drilling depth, so the pins sit deep in the spoilboard. A hole "
+            "deeper than 3 times the drill diameter is peck drilled: one "
+            "diameter at a time, lifting out to clear the chips. Generate "
+            "the drill job after picking the holes."
+        )
+        self.index_depth = FloatEntry()
+        self.index_depth.setToolTip("Depth of the index holes, below the copper (Z0).")
+        self.index_depth_units = QtWidgets.QLabel()
+        index_row = QtWidgets.QHBoxLayout()
+        index_row.addWidget(self.index_deeper_cb)
+        index_row.addWidget(self.index_depth, 1)
+        index_row.addWidget(self.index_depth_units)
+        form_layout.addRow("", index_row)
+
         ## Drill diameter for alignment holes
         self.drill_dia = LengthEntry()
         self.dd_label = QtWidgets.QLabel("Drill diam.:")
@@ -172,6 +191,8 @@ class DblSidedTool(FlatCAMTool):
         self.mirror_object_button.clicked.connect(self.on_mirror)
         self.pick_button.toggled.connect(self.on_pick_toggled)
         self.open_bottom_button.clicked.connect(self.on_open_bottom)
+        self.index_deeper_cb.toggled.connect(self.on_index_depth_changed)
+        self.index_depth.editingFinished.connect(self.on_index_depth_changed)
 
         self.axis_location.group_toggle_fn = self.on_toggle_pointbox
 
@@ -192,6 +213,7 @@ class DblSidedTool(FlatCAMTool):
         ## Initialize form
         self.mirror_axis.set_value('X')
         self.axis_location.set_value('point')
+        self.show_index_depth()
 
     # Distance (screen pixels) from a click to a hole within which the hole is taken
     PICK_RADIUS_PX = 10
@@ -202,6 +224,54 @@ class DblSidedTool(FlatCAMTool):
     def run(self):
         FlatCAMTool.run(self)
         self.choose_bottom_layer()
+        self.show_index_depth()
+
+    def units(self):
+        return str(self.app.options.get("units", "IN")).upper()
+
+    def show_index_depth(self):
+        """Shows the remembered index hole setting, in the project's units."""
+        depth_mm = float(self.app.defaults.get("dblsided_index_depth_mm", -6.0))
+        scale = 1 / 25.4 if self.units() == "IN" else 1.0
+        self.index_deeper_cb.blockSignals(True)
+        self.index_deeper_cb.setChecked(bool(self.app.defaults.get("dblsided_index_deeper", False)))
+        self.index_deeper_cb.blockSignals(False)
+        self.index_depth.set_value(round(depth_mm * scale, 4))
+        self.index_depth_units.setText(self.units().lower())
+        self.index_depth.setEnabled(self.index_deeper_cb.isChecked())
+
+    def on_index_depth_changed(self, *args):
+        """Remembers the index hole setting (in mm) for next time."""
+        self.index_depth.setEnabled(self.index_deeper_cb.isChecked())
+        self.app.defaults["dblsided_index_deeper"] = self.index_deeper_cb.isChecked()
+        depth = self.index_depth.get_value()
+        if depth is not None:
+            scale = 25.4 if self.units() == "IN" else 1.0
+            self.app.defaults["dblsided_index_depth_mm"] = -abs(float(depth)) * scale
+
+    def index_hole_depths(self, drills):
+        """
+        For a drilling job: the depth of each index hole among ``drills``
+        (Excellon drills, {"point": Point, ...}), if "Drill index holes
+        deeper" is ticked, as {(x, y) rounded to 4 decimals: z}. The index
+        holes are the alignment holes in the form; a drill within 0.001 of
+        one counts. Empty if not ticked or none match.
+        """
+        if not self.index_deeper_cb.isChecked():
+            return {}
+        depth = self.index_depth.get_value()
+        if depth is None or float(depth) == 0:
+            self.app.inform.emit("[warning] Enter the depth of the index holes in the "
+                                 "Double-Sided PCB Tool. Drilled to the usual depth.")
+            return {}
+        depth = -abs(float(depth))
+        holes = self.typed_holes() if self.alignment_holes.text().strip() else []
+        result = {}
+        for drill in drills:
+            x, y = drill["point"].x, drill["point"].y
+            if any(abs(x - hx) < 1e-3 and abs(y - hy) < 1e-3 for hx, hy in holes):
+                result[(round(x, 4), round(y, 4))] = depth
+        return result
 
     def choose_bottom_layer(self):
         """

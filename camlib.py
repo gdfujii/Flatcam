@@ -3209,7 +3209,8 @@ class CNCjob(Geometry):
         return factor
 
     def generate_from_excellon_by_tool(self, exobj, tools="all",
-                                       toolchange=False, toolchangez=0.1, tool_params=None):
+                                       toolchange=False, toolchangez=0.1, tool_params=None,
+                                       hole_depths=None):
         """
         Creates gcode for this object from an Excellon object
         for the specified tools.
@@ -3226,11 +3227,17 @@ class CNCjob(Geometry):
             "feedrate": float, "spindlespeed": int or None}}, overriding
             self.feedrate and self.spindlespeed for that tool.
         :type tool_params: dict
+        :param hole_depths: Optional depths for particular holes, {(x, y)
+            rounded to 4 decimals: z}, instead of self.z_cut. Holes deeper than
+            PECK_RATIO times the drill diameter are peck drilled (see
+            drill_hole_gcode()).
+        :type hole_depths: dict
         :return: None
         :rtype: None
         """
 
         log.debug("Creating CNC Job from Excellon...")
+        hole_depths = hole_depths or {}
 
         # Tools
 
@@ -3298,7 +3305,11 @@ class CNCjob(Geometry):
                 for point in points[tool]:
                     x, y = point.coords.xy
                     gcode += t % (x[0], y[0])
-                    gcode += down + up
+                    depth = hole_depths.get((round(x[0], 4), round(y[0], 4)))
+                    if depth is None:
+                        gcode += down + up
+                    else:
+                        gcode += self.drill_hole_gcode(depth, exobj.tools[tool]["C"])
 
                 sections.append({"tool": tool, "name": params.get("name"),
                                  "dia": exobj.tools[tool]["C"], "gcode": gcode})
@@ -3308,6 +3319,36 @@ class CNCjob(Geometry):
         gcode = start + "".join(s["gcode"] for s in sections) + end
 
         self.gcode = gcode
+
+    # Holes deeper than this many drill diameters are peck drilled
+    PECK_RATIO = 3.0
+
+    def drill_hole_gcode(self, depth, dia):
+        """
+        G-code to drill one hole, already above it at travel height, to
+        ``depth`` and back out.
+
+        A hole deeper than PECK_RATIO times the drill diameter ``dia`` is
+        peck drilled, so the chips are cleared and the bit does not jam or
+        break: one drill diameter deeper each time, lifting out to travel
+        height after each peck and coming back down quickly to just above
+        the bottom of the hole before drilling on. The moves are written out
+        rather than as a G83 cycle, which GRBL controllers do not support.
+        """
+        up = "G00 Z%.4f\n" % self.z_move
+        if abs(depth) <= self.PECK_RATIO * dia or dia <= 0:
+            return "G01 Z%.4f\n" % depth + up
+        clearance = 0.2 if self.units.upper() == "MM" else 0.008
+        gcode = ""
+        reached = 0.0
+        while reached > depth + 1e-9:
+            target = max(depth, reached - dia)
+            if reached < 0:
+                gcode += "G00 Z%.4f\n" % (reached + clearance)  # Back down the hole
+            gcode += "G01 Z%.4f\n" % target
+            gcode += up
+            reached = target
+        return gcode
 
     def start_gcode(self):
         """G-code to set up a job: units, absolute coordinates, feed per minute, feed rate."""

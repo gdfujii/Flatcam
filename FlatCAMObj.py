@@ -1114,6 +1114,20 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
             if warnings:
                 self.app.inform.emit("[warning] No drill bit close in size for: " + "; ".join(warnings))
 
+        # Index holes of the Double-Sided PCB Tool drilled deeper, if asked
+        hole_depths = None
+        dblsided = getattr(self.app, "dblsidedtool", None)
+        if dblsided is not None:
+            hole_depths = dblsided.index_hole_depths(source.drills)
+        if hole_depths:
+            depth = next(iter(hole_depths.values()))
+            index_dias = sorted({source.tools[d["tool"]]["C"] for d in source.drills
+                                 if (round(d["point"].x, 4), round(d["point"].y, 4)) in hole_depths})
+            pecked = [dia for dia in index_dias if abs(depth) > CNCjob.PECK_RATIO * dia]
+            self.app.inform.emit("%d index hole%s drilled to Z%.4f%s." % (
+                len(hole_depths), "" if len(hole_depths) == 1 else "s", depth,
+                ", peck drilled" if pecked else ""))
+
         # Object initialization function for app.new_object()
         def job_init(job_obj, app_obj):
             assert isinstance(job_obj, FlatCAMCNCjob), \
@@ -1143,12 +1157,16 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                            "spindlespeed": (tool_params or {}).get(t, {}).get("spindlespeed")
                            or job_obj.spindlespeed}
                           for t in sorted(tools, key=lambda t: source.tools[t]["C"]) if holes[t]]}
+            if hole_depths:
+                job_obj.job_info["index"] = {"holes": len(hole_depths),
+                                             "depth": next(iter(hole_depths.values()))}
 
             tools_csv = ','.join(tools)
             job_obj.generate_from_excellon_by_tool(source, tools_csv,
                                                    toolchange=toolchange,
                                                    toolchangez=self.options["toolchangez"],
-                                                   tool_params=tool_params)
+                                                   tool_params=tool_params,
+                                                   hole_depths=hole_depths)
 
             app_obj.progress.emit(50)
             job_obj.gcode_parse()
@@ -1372,6 +1390,10 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
                              % (tool["feedrate"], rate, self._rpm(tool["spindlespeed"])))
             if info["toolchangez"] is not None:
                 lines.append("Tool change Z: %s" % length(info["toolchangez"]))
+            if info.get("index"):
+                lines.append("Index holes: %d, to Z %s, pecked if deeper than %g x the drill"
+                             % (info["index"]["holes"], length(info["index"]["depth"]),
+                                CNCjob.PECK_RATIO))
         else:
             if info.get("tool"):
                 lines.append("TOOL: %s" % info["tool"])
@@ -1515,6 +1537,8 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
                 plunge = nxt.get("G") == 1 and nxt.get("Z", 0) < 0 and "X" not in nxt
                 kind = ("Drilling" if drilling else "Plunge") if plunge else                     ("Feed" if drilling else "Cutting feed")
                 note = "%s rate %g %s/min" % (kind, w["F"], u)
+            elif g == 0 and "Z" in w and not xy and w["Z"] < 0:
+                note = "Peck: back down the hole, just above its bottom"
             elif g == 0 and "Z" in w and not xy:
                 if prev.get("M") == 0:
                     note = "Lift again: Z may have been re-zeroed"

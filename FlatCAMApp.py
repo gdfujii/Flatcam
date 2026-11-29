@@ -331,6 +331,8 @@ class App(QtCore.QObject):
             "cncjob_dwelltime": 1,
             "cncjob_comments": True,  # FlatCAM's comments in exported G-code
             "cncjob_split_drills": False,  # Drilling jobs saved as one file per drill bit
+            "dblsided_index_deeper": False,  # Index holes drilled deeper (Double-Sided PCB Tool)
+            "dblsided_index_depth_mm": -6.0,  # Their depth, in mm whatever the units
             "background_timeout": 300000,  # Default value == 5 minutes
             "verbose_error_level": 0,  # Shell verbosity 0 = default
                                        # (python trace only for unknown errors),
@@ -471,6 +473,8 @@ class App(QtCore.QObject):
             "cncjob_append": "",
             "cncjob_comments": True,
             "cncjob_split_drills": False,
+            "dblsided_index_deeper": False,
+            "dblsided_index_depth_mm": -6.0,
             "background_timeout": 300000,  # Default value == 5 minutes
             "verbose_error_level": 0,  # Shell verbosity:
                                        # 0 = default(python trace only for unknown errors),

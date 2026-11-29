@@ -2,6 +2,7 @@
 The Double-Sided PCB Tool: picking alignment holes on the plot.
 """
 
+import math
 import sys
 import time
 import unittest
@@ -440,6 +441,119 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         for a, b in zip(bottom.bounds(), top.bounds()):
             self.assertAlmostEqual(a, b)
         self.assertIs(self.chosen(), bottom)
+
+
+class DeeperIndexHolesTestCase(unittest.TestCase):
+    """Index holes drilled deeper, and peck drilled when deep for the bit."""
+
+    wait_for = PickAlignmentHolesTestCase.wait_for
+    pick = OriginAtFirstHoleTestCase.pick
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+        self.fc = App(user_defaults=False)
+        self.messages = []
+        self.fc.inform.connect(self.messages.append)
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.drills = self.fc.collection.get_by_name('case1.drl')
+        self.holes = [(d["point"].x, d["point"].y) for d in self.drills.drills]
+        self.tool = self.fc.dblsidedtool
+        self.tool.run()
+
+    def drill_job(self):
+        self.fc.collection.set_all_inactive()
+        self.fc.collection.set_active('case1.drl')
+        self.app.processEvents()
+        self.drills.ui.tools_table.selectAll()
+        self.drills.on_create_cncjob_button_click()
+        return self.wait_for('case1.drl_cnc')
+
+    @staticmethod
+    def bit_dia(job, hole):
+        """Diameter of the bit the job drills ``hole`` with."""
+        coords = "X%.4f Y%.4f" % hole
+        return [t["dia"] for t in job.gcode_parts["tools"] if coords in t["gcode"]][0]
+
+    @staticmethod
+    def hole_blocks(gcode):
+        """{(x, y): [Z moves made at that hole]}, in order."""
+        blocks, current, key = {}, None, None
+        for line in gcode.splitlines():
+            line = line.replace(" ", "")
+            if line.startswith("T") and current == []:
+                del blocks[key]  # X0 Y0 for a tool change, not a hole
+                current = None
+            elif line.startswith("G00X"):
+                x, y = (float(v) for v in line[4:].split("Y"))
+                key = (round(x, 4), round(y, 4))
+                current = blocks.setdefault(key, [])
+            elif current is not None and line.startswith("G") and "Z" in line and "X" not in line:
+                current.append(line)
+                if line.startswith("G00Z") and float(line[4:]) > 10:
+                    current = None  # Tool change or end of job
+        return blocks
+
+    def test_unticked_drills_index_holes_as_usual(self):
+        self.assertFalse(self.tool.index_deeper_cb.isChecked())  # Off by default
+        self.pick(self.holes[10], self.holes[13])
+        job = self.drill_job()
+        depths = {z for b in self.hole_blocks(job.gcode).values() for z in b if z.startswith("G01")}
+        self.assertEqual(len(depths), 1)
+
+    def test_index_holes_deeper_and_pecked(self):
+        self.tool.index_deeper_cb.setChecked(True)
+        self.tool.index_depth.set_value(0.25)  # Inches: positive taken as below Z0
+        self.tool.on_index_depth_changed()
+        self.pick(self.holes[10], self.holes[13])
+        job = self.drill_job()
+        blocks = self.hole_blocks(job.gcode)
+        index = [(0.0, 0.0), (round(self.holes[13][0] - self.holes[10][0], 4),
+                              round(self.holes[13][1] - self.holes[10][1], 4))]
+        dia = self.bit_dia(job, index[1])
+        drill_z = "G01Z%.4f" % job.z_cut
+        for (x, y), moves in blocks.items():
+            if (x, y) in index:
+                cuts = [float(m[4:]) for m in moves if m.startswith("G01")]
+                self.assertAlmostEqual(cuts[-1], -0.25)
+                # 0.25 is more than 3 x the bit: pecks one diameter deep at a time
+                self.assertGreater(0.25, 3 * dia)
+                self.assertEqual(len(cuts), math.ceil(0.25 / dia - 1e-9))
+                for a, b in zip([0.0] + cuts, cuts):
+                    self.assertAlmostEqual(a - b, min(dia, 0.25 + a), places=3)
+                # Out to travel height after every peck, back down to just above the bottom
+                ups = [m for m in moves if m == "G00Z%.4f" % job.z_move]
+                self.assertEqual(len(ups), len(cuts))
+                downs = [float(m[4:]) for m in moves if m.startswith("G00Z-")]
+                self.assertEqual([round(d, 4) for d in downs], [round(c + 0.008, 4) for c in cuts[:-1]])
+            else:
+                self.assertEqual(moves[0], drill_z)
+        self.assertTrue(all(p in blocks for p in index))
+        self.assertIn("2 index holes drilled to Z-0.2500, peck drilled.", self.messages)
+        self.assertIn("Index holes: 2, to Z -0.25 in", "\n".join(job.header_comments()))
+        # The comments explain the pecks
+        annotated = job.annotate_gcode(job.gcode)
+        self.assertIn("Peck: back down the hole", annotated)
+
+    def test_shallow_enough_is_not_pecked(self):
+        self.tool.index_deeper_cb.setChecked(True)
+        dia = 0.0236  # The Tool tab's 0.6 mm bit, which drills these holes
+        self.tool.index_depth.set_value(round(2.5 * dia, 4))
+        self.pick(self.holes[10], self.holes[13])
+        blocks = self.hole_blocks(self.drill_job().gcode)
+        moves = blocks[(0.0, 0.0)]
+        self.assertEqual(moves[0], "G01Z-%.4f" % round(2.5 * dia, 4))
+        self.assertEqual(len([m for m in moves if m.startswith("G01")]), 1)
+
+    def test_setting_is_remembered_in_mm(self):
+        self.tool.index_deeper_cb.setChecked(True)
+        self.tool.index_depth.set_value(0.25)
+        self.tool.on_index_depth_changed()
+        self.assertTrue(self.fc.defaults["dblsided_index_deeper"])
+        self.assertAlmostEqual(self.fc.defaults["dblsided_index_depth_mm"], -6.35)
+        self.tool.index_deeper_cb.setChecked(False)
+        self.tool.show_index_depth()
+        self.assertFalse(self.tool.index_depth.isEnabled())
+        self.assertAlmostEqual(self.tool.index_depth.get_value(), -0.25)
 
 
 if __name__ == '__main__':
