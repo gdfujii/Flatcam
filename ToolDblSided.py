@@ -29,8 +29,16 @@ class DblSidedTool(FlatCAMTool):
         self.botlay_label.setToolTip(
             "Layer to be mirrorer."
         )
-        # form_layout.addRow("Bottom Layer:", self.object_combo)
-        form_layout.addRow(self.botlay_label, self.object_combo)
+        self.open_bottom_button = QtWidgets.QPushButton("Open...")
+        self.open_bottom_button.setToolTip(
+            "Open the bottom copper (Gerber) file and choose it as the "
+            "Bottom Layer. If the origin was already moved to the first "
+            "alignment hole, the file is moved the same way."
+        )
+        bottom_row = QtWidgets.QHBoxLayout()
+        bottom_row.addWidget(self.object_combo, 1)
+        bottom_row.addWidget(self.open_bottom_button)
+        form_layout.addRow(self.botlay_label, bottom_row)
 
         ## Axis
         self.mirror_axis = RadioSet([{'label': 'X', 'value': 'X'},
@@ -113,6 +121,19 @@ class DblSidedTool(FlatCAMTool):
         )
         form_layout.addRow("", self.origin_cb)
 
+        ## Mirror axis from the alignment holes
+        self.auto_axis_cb = QtWidgets.QCheckBox("Mirror axis through holes 1 and 2")
+        self.auto_axis_cb.setChecked(True)
+        self.auto_axis_cb.setToolTip(
+            "Set the mirror axis from the alignment holes: it passes "
+            "through hole 1, and runs vertically (flip left to right, "
+            "Mirror Axis Y) unless hole 2 is more to the side of hole 1 "
+            "than above or below it, when it runs horizontally (flip top "
+            "to bottom, Mirror Axis X). Untick to set Mirror Axis and "
+            "Point yourself."
+        )
+        form_layout.addRow("", self.auto_axis_cb)
+
         ## Drill diameter for alignment holes
         self.drill_dia = LengthEntry()
         self.dd_label = QtWidgets.QLabel("Drill diam.:")
@@ -147,6 +168,7 @@ class DblSidedTool(FlatCAMTool):
         self.create_alignment_hole_button.clicked.connect(self.on_create_alignment_holes)
         self.mirror_object_button.clicked.connect(self.on_mirror)
         self.pick_button.toggled.connect(self.on_pick_toggled)
+        self.open_bottom_button.clicked.connect(self.on_open_bottom)
 
         self.axis_location.group_toggle_fn = self.on_toggle_pointbox
 
@@ -155,8 +177,14 @@ class DblSidedTool(FlatCAMTool):
         self.marker_axes = None
         self.picked = []  # (x, y) of the holes picked, in order
 
+        # How far the project was moved by move_origin(), in total, so that
+        # a file opened afterwards with "Open..." can be moved the same way
+        self.origin_shift = (0.0, 0.0)
+
         # The layer to mirror is the copper, even if a drill file was opened first
         self.app.collection.model.rowsInserted.connect(lambda *args: self.choose_bottom_layer())
+        # A new (empty) project starts unmoved
+        self.app.collection.model.rowsRemoved.connect(lambda *args: self.forget_shift_if_empty())
 
         ## Initialize form
         self.mirror_axis.set_value('X')
@@ -164,6 +192,9 @@ class DblSidedTool(FlatCAMTool):
 
     # Distance (screen pixels) from a click to a hole within which the hole is taken
     PICK_RADIUS_PX = 10
+
+    # Most alignment holes that can be picked
+    MAX_HOLES = 4
 
     def run(self):
         FlatCAMTool.run(self)
@@ -225,8 +256,98 @@ class DblSidedTool(FlatCAMTool):
                 self.click_subscription = None
             self.clear_markers()
             if self.picked:
-                self.origin_at_first_hole()
+                self.apply_holes()
         self.update_pick_status()
+
+    def apply_holes(self):
+        """
+        What the alignment holes set up: the origin at hole 1 (if "Set origin
+        at first hole" is ticked), then the mirror axis through holes 1 and 2
+        (if "Mirror axis through holes 1 and 2" is ticked).
+        """
+        self.origin_at_first_hole()
+        self.axis_from_holes()
+
+    def axis_from_holes(self):
+        """
+        Sets Mirror Axis and Point from the alignment holes, if "Mirror axis
+        through holes 1 and 2" is ticked and there are at least 2: the axis
+        passes through hole 1 and is vertical (Mirror Axis Y), unless hole 2
+        is further to the side of hole 1 than above or below it, when it is
+        horizontal (Mirror Axis X).
+
+        :return: "X" or "Y", or None if nothing was set.
+        """
+        holes = self.typed_holes()
+        if not self.auto_axis_cb.isChecked() or len(holes) < 2:
+            return None
+        (x1, y1), (x2, y2) = holes[0], holes[1]
+        # Vertical is preferred: horizontal only when clearly more sideways
+        axis = "X" if abs(x2 - x1) > abs(y2 - y1) else "Y"
+        point = "(%.4f, %.4f)" % (x1, y1)
+        if (self.mirror_axis.get_value() == axis and self.axis_location.get_value() == "point"
+                and self.point.text() == point):
+            return axis  # Already set, and already said
+        self.mirror_axis.set_value(axis)
+        self.axis_location.set_value("point")
+        self.point.setText(point)
+        if axis == "Y":
+            how = "vertical line X = %.4f (flip left to right)" % x1
+            off = abs(x2 - x1)
+        else:
+            how = "horizontal line Y = %.4f (flip top to bottom)" % y1
+            off = abs(y2 - y1)
+        message = "Mirror axis: the %s, through alignment hole 1." % how
+        if off > 1e-3:
+            # A pin in hole 2 would miss the board's hole 2 once flipped
+            message = ("[warning] " + message + " Hole 2 is %.4f off that line, so after "
+                       "flipping the board it lands at its mirror image: use Create "
+                       "Alignment Drill so a pin fits there too." % off)
+        self.app.inform.emit(message)
+        return axis
+
+    def forget_shift_if_empty(self):
+        if self.app.collection.model.rowCount() == 0:
+            self.origin_shift = (0.0, 0.0)
+
+    def on_open_bottom(self):
+        """Opens the bottom copper Gerber and chooses it as the Bottom Layer."""
+        try:
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(
+                caption="Open Bottom Copper (Gerber)", directory=self.app.get_last_folder())
+        except TypeError:
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Bottom Copper (Gerber)")
+        filename = str(filename)
+        if filename == "":
+            self.app.inform.emit("Open cancelled.")
+            return
+        self.open_bottom(filename)
+
+    def open_bottom(self, filename):
+        """
+        Opens a Gerber as the Bottom Layer, moved by the same amount as the
+        rest of the project if its origin was moved to the first hole.
+
+        :return: The new object, or None if it could not be opened.
+        """
+        before = set(id(obj) for obj in self.app.collection.get_list())
+        try:
+            self.app.open_gerber(filename)
+        except Exception:
+            return None  # open_gerber() said what went wrong
+        new = [obj for obj in self.app.collection.get_list() if id(obj) not in before]
+        if not new:
+            return None
+        obj = new[-1]
+        sx, sy = self.origin_shift
+        if sx or sy:
+            obj.offset((sx, sy))
+            obj.plot()
+            self.app.inform.emit("Opened %s, moved by (%.4f, %.4f) like the rest of the "
+                                 "project." % (obj.options["name"], sx, sy))
+        objects = self.app.collection.get_list()
+        self.object_combo.setCurrentIndex(objects.index(obj))
+        return obj
 
     def origin_at_first_hole(self):
         """
@@ -255,6 +376,7 @@ class DblSidedTool(FlatCAMTool):
                 continue
             obj.offset((-x, -y))
             obj.plot()
+        self.origin_shift = (self.origin_shift[0] - x, self.origin_shift[1] - y)
 
         # The form's coordinates move with the objects
         self.picked = [(px - x, py - y) for px, py in self.typed_holes()]
@@ -326,6 +448,10 @@ class DblSidedTool(FlatCAMTool):
         if same:
             self.picked.remove(same[0])
             self.app.inform.emit("Alignment hole removed: (%.4f, %.4f)" % hole)
+        elif len(self.picked) >= self.MAX_HOLES:
+            self.app.inform.emit("[warning] %d alignment holes are already picked, the most "
+                                 "allowed. Click a picked hole to drop it first." % self.MAX_HOLES)
+            return None
         else:
             self.picked.append(hole)
             self.app.inform.emit("Alignment hole %d: (%.4f, %.4f)" % ((len(self.picked),) + hole))
@@ -341,8 +467,11 @@ class DblSidedTool(FlatCAMTool):
             self.pick_status.setText("%d picked. Click at least %d more drill hole%s."
                                      % (len(self.picked), 2 - len(self.picked),
                                         "" if len(self.picked) == 1 else "s"))
+        elif len(self.picked) < self.MAX_HOLES:
+            self.pick_status.setText("%d picked (up to %d). Click \"Pick on Plot\" again when done."
+                                     % (len(self.picked), self.MAX_HOLES))
         else:
-            self.pick_status.setText("%d picked. Click \"Pick on Plot\" again when done."
+            self.pick_status.setText("%d picked, the most. Click \"Pick on Plot\" again when done."
                                      % len(self.picked))
 
     def show_picked(self):
@@ -375,21 +504,27 @@ class DblSidedTool(FlatCAMTool):
         self.marker_axes = None
 
     def on_create_alignment_holes(self):
-        axis = self.mirror_axis.get_value()
-        # Done picking, if picking
+        # Done picking, if picking (which applies the holes)
+        was_picking = self.pick_button.isChecked()
         self.pick_button.setChecked(False)
         holes = self.typed_holes()
         if not holes:
             self.app.inform.emit("[warning] No alignment holes. Type them, or click "
                                  "\"Pick on Plot\" and click at least 2 drill holes.")
             return
-        if self.mirror_origin() is None:
-            return
-        # Move the origin first, so the holes and mirror point read below are
-        # in the new coordinates
-        self.origin_at_first_hole()
+        if not self.auto_axis_cb.isChecked() or len(holes) < 2:
+            if self.mirror_origin() is None:
+                return
+        # Move the origin and set the axis first, so the holes and mirror
+        # point read below are in the new coordinates
+        if not was_picking:
+            self.apply_holes()
         holes = self.typed_holes()
-        px, py = self.mirror_origin()
+        axis = self.mirror_axis.get_value()
+        origin = self.mirror_origin()
+        if origin is None:
+            return
+        px, py = origin
 
         xscale, yscale = {"X": (1.0, -1.0), "Y": (-1.0, 1.0)}[axis]
 
@@ -431,6 +566,12 @@ class DblSidedTool(FlatCAMTool):
                 not isinstance(fcobj, FlatCAMGeometry):
             self.app.inform.emit("ERROR: Only Gerber, Excellon and Geometry objects can be mirrored.")
             return
+
+        # Holes picked or typed set the origin and the axis first
+        if self.pick_button.isChecked():
+            self.pick_button.setChecked(False)  # Applies them
+        elif self.typed_holes():
+            self.apply_holes()
 
         axis = self.mirror_axis.get_value()
         origin = self.mirror_origin()

@@ -104,6 +104,7 @@ class PickAlignmentHolesTestCase(unittest.TestCase):
 
     def test_picked_holes_make_alignment_drills_with_mirrors(self):
         self.tool.origin_cb.setChecked(False)  # Coordinates as they are
+        self.tool.auto_axis_cb.setChecked(False)  # Axis as set here
         self.tool.mirror_axis.set_value('Y')
         self.tool.axis_location.set_value('point')
         self.tool.point.setText("(0, 0)")
@@ -120,6 +121,7 @@ class PickAlignmentHolesTestCase(unittest.TestCase):
         self.assertEqual(got, want)
 
     def test_hole_and_its_mirror_both_picked_drilled_once(self):
+        self.tool.auto_axis_cb.setChecked(False)
         self.tool.mirror_axis.set_value('Y')
         self.tool.axis_location.set_value('point')
         self.tool.point.setText("(1.0, 0)")
@@ -168,6 +170,7 @@ class OriginAtFirstHoleTestCase(unittest.TestCase):
     def test_finishing_picking_moves_first_hole_to_origin(self):
         first, second = self.holes[2], self.holes[-1]
         gerber_before = self.gerber.bounds()
+        self.tool.auto_axis_cb.setChecked(False)  # Keep the typed point
         self.tool.point.setText("(1.0, 0.5)")
         self.pick(first, second)
 
@@ -192,6 +195,7 @@ class OriginAtFirstHoleTestCase(unittest.TestCase):
         self.assertTrue(any("Origin moved to the first alignment hole" in m for m in self.messages))
 
     def test_alignment_drill_starts_at_origin(self):
+        self.tool.auto_axis_cb.setChecked(False)
         self.tool.mirror_axis.set_value('Y')
         self.tool.drill_dia.set_value(0.125)
         first, second = self.holes[0], self.holes[-1]
@@ -293,6 +297,119 @@ class MirrorTestCase(unittest.TestCase):
             self.tool.on_mirror()
             self.assertEqual(gerber.bounds(), before)
         self.assertEqual(sum("Enter the point the mirror axis passes through" in m for m in self.messages), 3)
+
+
+class DoubleSidedWorkflowTestCase(unittest.TestCase):
+    """
+    Top copper, then the drill file, then the tool: open the bottom copper
+    from the tool, pick 2 to 4 holes, origin at hole 1, axis from hole 2,
+    mirror, then generate G-code in the new coordinates.
+    """
+
+    wait_for = PickAlignmentHolesTestCase.wait_for
+    pick = OriginAtFirstHoleTestCase.pick
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+        self.fc = App(user_defaults=False)
+        self.messages = []
+        self.fc.inform.connect(self.messages.append)
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname='Top')
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.drills = self.fc.collection.get_by_name('case1.drl')
+        self.holes = [(d["point"].x, d["point"].y) for d in self.drills.drills]
+        self.tool = self.fc.dblsidedtool
+        self.tool.run()
+
+    def hole(self, x, y):
+        """The drill hole nearest (x, y)."""
+        return min(self.holes, key=lambda h: (h[0] - x) ** 2 + (h[1] - y) ** 2)
+
+    def chosen(self):
+        return self.fc.collection.object_list[self.tool.object_combo.currentIndex()]
+
+    def test_whole_workflow_vertical_axis(self):
+        # Bottom copper opened from the tool, and chosen as the Bottom Layer
+        bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
+        self.assertIs(self.chosen(), bottom)
+        top = self.fc.collection.get_by_name('Top')
+        top_before, bottom_before = top.bounds(), bottom.bounds()
+
+        # Hole 2 straight above hole 1: vertical axis, flip left to right
+        first, second = self.hole(-5.65, -0.059), self.hole(-5.65, 1.299)
+        self.pick(first, second, self.hole(1.832, 0.0))
+        dx, dy = -first[0], -first[1]
+        self.assertEqual(self.tool.typed_holes()[0], (0.0, 0.0))
+        self.assertEqual(self.tool.mirror_axis.get_value(), "Y")
+        self.assertEqual(eval(self.tool.point.text()), (0.0, 0.0))
+        for a, b in zip(top.bounds(), (top_before[0] + dx, top_before[1] + dy,
+                                       top_before[2] + dx, top_before[3] + dy)):
+            self.assertAlmostEqual(a, b)
+
+        self.tool.on_mirror()
+        xmin, ymin, xmax, ymax = (bottom_before[0] + dx, bottom_before[1] + dy,
+                                  bottom_before[2] + dx, bottom_before[3] + dy)
+        for a, b in zip(bottom.bounds(), (-xmax, ymin, -xmin, ymax)):
+            self.assertAlmostEqual(a, b)
+        self.assertIn("Mirrored simple1.gbr left to right, about the line X = 0.0000.", self.messages)
+        # Mirror again from the form: the origin is not moved a second time
+        self.tool.on_mirror()
+        for a, b in zip(bottom.bounds(), (xmin, ymin, xmax, ymax)):
+            self.assertAlmostEqual(a, b)
+
+        # G-code made now is in the new coordinates: hole 1 is drilled at X0 Y0
+        self.fc.collection.set_all_inactive()
+        self.fc.collection.set_active('case1.drl')
+        self.app.processEvents()
+        self.drills.ui.tools_table.selectAll()
+        self.drills.on_create_cncjob_button_click()
+        gcode = self.wait_for('case1.drl_cnc').gcode
+        self.assertRegex(gcode, r"X0?\.0000 ?Y0?\.0000")
+        x2, y2 = second[0] + dx, second[1] + dy
+        self.assertIn("%.4f" % y2, gcode)
+        self.assertNotIn("X-5.6500", gcode.replace(" ", ""))  # Old coordinates gone
+
+    def test_hole_2_to_the_side_gives_horizontal_axis(self):
+        first, second = self.hole(-5.65, -0.059), self.hole(-4.114, -0.063)
+        self.pick(first, second)
+        self.assertEqual(self.tool.mirror_axis.get_value(), "X")
+        self.assertTrue(any("horizontal line Y = 0.0000" in m for m in self.messages))
+
+    def test_vertical_preferred(self):
+        self.tool.origin_cb.setChecked(False)
+        for holes, axis in (("(0, 0), (1, 1)", "Y"),      # Diagonal: vertical
+                            ("(0, 0), (-2, -2)", "Y"),
+                            ("(0, 0), (1, 3)", "Y"),
+                            ("(0, 0), (3, 1)", "X"),      # Mostly sideways
+                            ("(2, 5), (-4, 4.5)", "X")):
+            self.tool.mirror_axis.set_value("X" if axis == "Y" else "Y")
+            self.tool.alignment_holes.setText(holes)
+            self.assertEqual(self.tool.axis_from_holes(), axis, holes)
+            self.assertEqual(self.tool.mirror_axis.get_value(), axis)
+            self.assertEqual(eval(self.tool.point.text()), eval("[%s]" % holes)[0])
+
+    def test_at_most_4_holes(self):
+        self.tool.pick_button.setChecked(True)
+        targets = [self.hole(*p) for p in ((-5.65, -0.059), (-5.65, 1.299), (1.832, 0.0),
+                                           (1.85, 2.657), (-0.079, 3.583))]
+        for x, y in targets:
+            self.tool.on_pick_click(SimpleNamespace(button=1, xdata=x, ydata=y))
+        self.assertEqual(self.tool.picked, targets[:4])
+        self.assertTrue(any("4 alignment holes are already picked" in m for m in self.messages))
+        self.assertIn("the most", self.tool.pick_status.text())
+        # Dropping one makes room again
+        self.tool.on_pick_click(SimpleNamespace(button=1, xdata=targets[3][0], ydata=targets[3][1]))
+        self.tool.on_pick_click(SimpleNamespace(button=1, xdata=targets[4][0], ydata=targets[4][1]))
+        self.assertEqual(self.tool.picked, targets[:3] + [targets[4]])
+
+    def test_bottom_opened_after_the_origin_moved_is_moved_too(self):
+        top = self.fc.collection.get_by_name('Top')
+        first = self.hole(-5.65, -0.059)
+        self.pick(first, self.hole(-5.65, 1.299))
+        bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
+        for a, b in zip(bottom.bounds(), top.bounds()):
+            self.assertAlmostEqual(a, b)
+        self.assertIs(self.chosen(), bottom)
 
 
 if __name__ == '__main__':

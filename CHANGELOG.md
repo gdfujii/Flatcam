@@ -189,15 +189,27 @@ Holes. While it is pressed, each left click on the plot takes the nearest
 drill hole of a shown Excellon object (within 10 screen pixels, at any
 zoom) and adds it to Alignment Holes, marked on the plot with a numbered red
 ring. Clicking a picked hole again drops it. A note next to the button
-counts the holes and asks for at least two. Picking continues from holes
-already typed in, and stops when the button is clicked again or the
-alignment drills are created.
+counts the holes and asks for at least two; at most four can be picked.
+Picking continues from holes already typed in, and stops when the button is
+clicked again, the alignment drills are created or an object is mirrored.
 
 With **Set origin at first hole** (ticked by default), the first alignment
 hole becomes X0 Y0 when picking finishes or the alignment drills are
 created: every Gerber, Excellon and Geometry object moves by the same
 amount, along with the alignment holes and mirror point in the form. CNC
 jobs can't be moved, so the tool names any that need generating again.
+G-code generated afterwards uses the new origin.
+
+With **Mirror axis through holes 1 and 2** (ticked by default), the holes
+also set Mirror Axis and Point: the axis passes through hole 1 and is
+vertical (Y, flip left to right) unless hole 2 is further to the side of
+hole 1 than above or below it, when it is horizontal (X, flip top to
+bottom). Ties go to vertical. If hole 2 is not on the axis, the tool warns
+that a pin there needs the Alignment Drill holes. Untick it to set the axis
+yourself.
+
+**Open...** next to Bottom Layer opens the bottom copper Gerber and chooses
+it. Opened after the origin has moved, it is moved by the same amount.
 
 ### Fixes
 
@@ -278,7 +290,10 @@ delete drill files from older exports.
 
 ### 2. Open the files
 
-1. **File → Open Gerber**: top copper and bottom copper.
+1. **File → Open Gerber**: top copper and bottom copper. (Or open only
+   the top copper here, and the bottom copper later with **Open...** in the
+   Double-Sided PCB Tool. Use that button rather than the File menu once
+   the origin has moved, so the bottom copper moves too.)
 2. **File → Open Excellon**: each drill file.
 3. Select the drill files in the Project list (Ctrl+click), then choose
    **Edit → Join Excellon**. Use "Joined drills" for drilling. You can also
@@ -308,10 +323,14 @@ marks that line for the Double-Sided tool.
      with the point from step 3.)
    - Alignment Holes: two holes **to the left of the board**, for example
      `(-5, 5), (-5, 28)`. Or pick holes of the board's own drill file: click
-     **Pick on Plot**, click two or more drill holes on the plot (each click
+     **Pick on Plot**, click two to four drill holes on the plot (each click
      takes the nearest hole of a shown drill file, marked with a numbered
      red ring; click a ring again to drop it), then click **Pick on Plot**
-     again.
+     again. For pins in the board's own holes, pick holes 1 and 2 on one
+     vertical line (or one horizontal line).
+   - **Mirror axis through holes 1 and 2** (ticked by default) fills in
+     Mirror Axis and Point from the holes, as described above, so you can
+     skip those two fields and step 3.
    - Drill diam.: your pin diameter, for example `3.0`
    - **Set origin at first hole** (ticked by default): the first alignment
      hole becomes X0 Y0. When picking finishes, or when you click Create
@@ -351,7 +370,11 @@ register with it.
    Object**. It flips in place on the plot.
 3. **Set Z0 on the copper again**, since this is a new surface.
 4. **Bottom copper:** isolate the mirrored bottom Gerber, generate its CNC
-   job, export and run.
+   job, export and run. Isolate it **after** Mirror Object: an "…_iso"
+   made from the bottom Gerber before mirroring is not flipped with it.
+   (Isolation made before the origin moved does move, but its CNC job
+   doesn't, so the simplest order is: origin and mirror first, then all
+   isolation and CNC jobs.)
 
 ### 7. Board outline
 
