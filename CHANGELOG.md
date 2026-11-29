@@ -197,6 +197,14 @@ alignment drills are created.
 
 - Showing an object from code, as Mirror Object does, failed to tick its box
   in the Project list (a leftover of the PyQt6 port).
+- Double-Sided PCB Tool:
+  - "Bottom Layer" now shows the copper (a Gerber), when the tool opens and
+    when one is opened. Before, it stayed on the first object opened, often
+    the drill file, so Mirror Object flipped the drill file instead.
+  - Mirror Object and Create Alignment Drill with an empty or unreadable
+    Point say what to enter. Before, they did nothing.
+  - Mirror Object says which object it flipped, which way, and about which
+    line.
 - Toolpaths are offset by the tool radius (checked down to the G-code).
   Tests now cover isolation, multi-pass isolation, board cutout, hole
   milling and painting.

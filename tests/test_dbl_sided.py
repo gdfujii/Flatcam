@@ -140,5 +140,68 @@ class PickAlignmentHolesTestCase(unittest.TestCase):
         self.assertIsNone(self.fc.collection.get_by_name("Alignment Drills"))
 
 
+class MirrorTestCase(unittest.TestCase):
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+        self.fc = App(user_defaults=False)
+        self.messages = []
+        self.fc.inform.connect(self.messages.append)
+        self.tool = self.fc.dblsidedtool
+
+    def chosen(self):
+        return self.fc.collection.object_list[self.tool.object_combo.currentIndex()]
+
+    def test_bottom_layer_is_the_copper_when_drills_opened_first(self):
+        self.tool.run()
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
+        self.assertEqual(self.chosen().options["name"], "simple1.gbr")
+
+    def test_bottom_layer_chosen_when_tool_opens(self):
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
+        self.tool.object_combo.setCurrentIndex(0)  # The drill file
+        self.tool.run()
+        self.assertEqual(self.chosen().options["name"], "simple1.gbr")
+
+    def test_a_chosen_gerber_is_kept(self):
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')  # A second copy
+        self.tool.object_combo.setCurrentIndex(0)
+        self.tool.run()
+        self.assertEqual(self.tool.object_combo.currentIndex(), 0)
+
+    def test_mirror_flips_the_copper_and_says_so(self):
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
+        self.tool.run()
+        gerber = self.fc.collection.get_by_name("simple1.gbr")
+        drills = self.fc.collection.get_by_name("case1.drl")
+        drill_bounds = drills.bounds()
+        xmin, ymin, xmax, ymax = gerber.bounds()
+        self.tool.mirror_axis.set_value("X")
+        self.tool.axis_location.set_value("point")
+        self.tool.point.setText("(0, 0)")
+        self.tool.on_mirror()
+        got = gerber.bounds()
+        for a, b in zip(got, (xmin, -ymax, xmax, -ymin)):
+            self.assertAlmostEqual(a, b, places=6)
+        self.assertEqual(drills.bounds(), drill_bounds)  # Not the drill file
+        self.assertIn("Mirrored simple1.gbr top to bottom, about the line Y = 0.0000.", self.messages)
+
+    def test_mirror_without_a_point_says_what_is_missing(self):
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
+        self.tool.run()
+        gerber = self.fc.collection.get_by_name("simple1.gbr")
+        before = gerber.bounds()
+        self.tool.axis_location.set_value("point")
+        for text in ("", "(1, 2", "abc"):
+            self.tool.point.setText(text)
+            self.tool.on_mirror()
+            self.assertEqual(gerber.bounds(), before)
+        self.assertEqual(sum("Enter the point the mirror axis passes through" in m for m in self.messages), 3)
+
+
 if __name__ == '__main__':
     unittest.main()

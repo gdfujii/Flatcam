@@ -37,7 +37,9 @@ class DblSidedTool(FlatCAMTool):
                                      {'label': 'Y', 'value': 'Y'}])
         self.mirax_label = QtWidgets.QLabel("Mirror Axis:")
         self.mirax_label.setToolTip(
-            "Mirror vertically (X) or horizontally (Y)."
+            "X: flip top to bottom, about a horizontal line.\n"
+            "Y: flip left to right, about a vertical line\n"
+            "(for a board turned over side to side)."
         )
         # form_layout.addRow("Mirror Axis:", self.mirror_axis)
         form_layout.addRow(self.mirax_label, self.mirror_axis)
@@ -141,12 +143,61 @@ class DblSidedTool(FlatCAMTool):
         self.marker_axes = None
         self.picked = []  # (x, y) of the holes picked, in order
 
+        # The layer to mirror is the copper, even if a drill file was opened first
+        self.app.collection.model.rowsInserted.connect(lambda *args: self.choose_bottom_layer())
+
         ## Initialize form
         self.mirror_axis.set_value('X')
         self.axis_location.set_value('point')
 
     # Distance (screen pixels) from a click to a hole within which the hole is taken
     PICK_RADIUS_PX = 10
+
+    def run(self):
+        FlatCAMTool.run(self)
+        self.choose_bottom_layer()
+
+    def choose_bottom_layer(self):
+        """
+        Shows a Gerber object in "Bottom Layer" if it shows something else:
+        the one selected in the project, or else the last one opened. Left
+        alone if it already shows a Gerber, or if there is none.
+        """
+        objects = self.app.collection.object_list
+        index = self.object_combo.currentIndex()
+        if 0 <= index < len(objects) and isinstance(objects[index], FlatCAMGerber):
+            return
+        active = self.app.collection.get_active()
+        gerbers = [obj for obj in objects if isinstance(obj, FlatCAMGerber)]
+        if isinstance(active, FlatCAMGerber):
+            choice = active
+        elif gerbers:
+            choice = gerbers[-1]
+        else:
+            return
+        self.object_combo.setCurrentIndex(objects.index(choice))
+
+    def mirror_origin(self):
+        """
+        The point (x, y) the mirror axis passes through, from the Point or
+        Box set in the form, or None (after saying what is missing).
+        """
+        if self.axis_location.get_value() == "point":
+            try:
+                px, py = eval(self.point.text())
+                return float(px), float(py)
+            except Exception:
+                self.app.inform.emit("[warning] Enter the point the mirror axis passes "
+                                     "through in Point/Box, for example (48.641, 0), "
+                                     "or choose Axis Location: Box.")
+                return None
+        objects = self.app.collection.object_list
+        index = self.box_combo.currentIndex()
+        if not 0 <= index < len(objects):
+            self.app.inform.emit("[warning] Choose the object whose box the mirror axis cuts in half.")
+            return None
+        xmin, ymin, xmax, ymax = objects[index].bounds()
+        return 0.5 * (xmin + xmax), 0.5 * (ymin + ymax)
 
     def on_pick_toggled(self, picking):
         """Starts or stops picking alignment holes on the plot."""
@@ -268,16 +319,10 @@ class DblSidedTool(FlatCAMTool):
 
     def on_create_alignment_holes(self):
         axis = self.mirror_axis.get_value()
-        mode = self.axis_location.get_value()
-
-        if mode == "point":
-            px, py = self.point.get_value()
-        else:
-            selection_index = self.box_combo.currentIndex()
-            bb_obj = self.app.collection.object_list[selection_index]  # TODO: Direct access??
-            xmin, ymin, xmax, ymax = bb_obj.bounds()
-            px = 0.5 * (xmin + xmax)
-            py = 0.5 * (ymin + ymax)
+        origin = self.mirror_origin()
+        if origin is None:
+            return
+        px, py = origin
 
         xscale, yscale = {"X": (1.0, -1.0), "Y": (-1.0, 1.0)}[axis]
 
@@ -313,8 +358,12 @@ class DblSidedTool(FlatCAMTool):
         self.app.new_object("excellon", "Alignment Drills", obj_init)
 
     def on_mirror(self):
+        objects = self.app.collection.object_list
         selection_index = self.object_combo.currentIndex()
-        fcobj = self.app.collection.object_list[selection_index]
+        if not 0 <= selection_index < len(objects):
+            self.app.inform.emit("[warning] Choose the object to mirror in Bottom Layer.")
+            return
+        fcobj = objects[selection_index]
 
         # For now, lets limit to Gerbers and Excellons.
         # assert isinstance(gerb, FlatCAMGerber)
@@ -325,25 +374,25 @@ class DblSidedTool(FlatCAMTool):
             return
 
         axis = self.mirror_axis.get_value()
-        mode = self.axis_location.get_value()
-
-        if mode == "point":
-            px, py = self.point.get_value()
-        else:
-            selection_index = self.box_combo.currentIndex()
-            bb_obj = self.app.collection.object_list[selection_index]  # TODO: Direct access??
-            xmin, ymin, xmax, ymax = bb_obj.bounds()
-            px = 0.5 * (xmin + xmax)
-            py = 0.5 * (ymin + ymax)
+        origin = self.mirror_origin()
+        if origin is None:
+            return
+        px, py = origin
 
         # Ensure that the selected object will display when it is mirrored.
         # If an object's plot setting is False it will still be available in
         # the combo box. If the plot is not enforced to True then the user
         # gets no feedback of the operation.
-        fcobj.options["plot"] = True;
+        fcobj.options["plot"] = True
 
         fcobj.mirror(axis, [px, py])
         fcobj.plot()
+        # Say what was flipped, so flipping the wrong object is noticed
+        if axis == "X":
+            how = "top to bottom, about the line Y = %.4f" % py
+        else:
+            how = "left to right, about the line X = %.4f" % px
+        self.app.inform.emit("Mirrored %s %s." % (fcobj.options["name"], how))
 
     def on_toggle_pointbox(self):
         if self.axis_location.get_value() == "point":
