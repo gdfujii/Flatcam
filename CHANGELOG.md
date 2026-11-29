@@ -252,6 +252,12 @@ since GRBL has no G83 cycle. Generate the drill job after picking the holes.
   had no effect.
 - Paths joined during toolpath optimisation could take a segment from the
   wrong side.
+- With two copies of FlatCAM open, saving the settings at the same moment
+  could leave text after the end of `defaults.json`, and the next start
+  reported "Failed to parse defaults file". Settings are now written to a
+  temporary file that then replaces `defaults.json`, so the file is always
+  whole. A file damaged this way is repaired when it is read, keeping its
+  settings, and the damaged copy is saved as `defaults.json.bad`.
 
 ### Settings carried over
 

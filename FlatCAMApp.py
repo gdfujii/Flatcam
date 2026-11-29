@@ -957,6 +957,87 @@ class App(QtCore.QObject):
             if toshell:
                 self.shell_message(msg)
 
+    def defaults_file(self):
+        return os.path.join(self.data_path, "defaults.json")
+
+    def read_defaults_file(self):
+        """
+        Reads the settings saved in defaults.json.
+
+        If something follows the settings, as when two copies of FlatCAM
+        saved at the same moment with an older version, the settings are
+        kept, the damaged file is copied to defaults.json.bad and the file
+        is written again without the extra text.
+
+        :return: The settings, or None if they can't be read.
+        """
+        path = self.defaults_file()
+        try:
+            with open(path) as f:
+                text = f.read()
+        except IOError as e:
+            App.log.error("Could not load defaults file: %s" % e)
+            self.inform.emit("[error] Could not load defaults file.")
+            return None
+
+        try:
+            return json.loads(text)
+        except ValueError:
+            pass
+
+        try:
+            defaults, end = json.JSONDecoder().raw_decode(text.lstrip())
+        except ValueError as e:
+            defaults = None
+            App.log.error("Failed to parse defaults file: %s" % e)
+        if not isinstance(defaults, dict):
+            self.inform.emit("[error] Failed to parse defaults file %s." % path)
+            return None
+
+        App.log.warning("defaults.json had extra text after the settings.")
+        try:
+            with open(path + ".bad", "w") as f:
+                f.write(text)
+        except IOError:
+            pass
+        self.write_defaults_file(defaults)
+        self.inform.emit("[warning] The defaults file was damaged. Its settings "
+                         "were recovered. The damaged copy is defaults.json.bad.")
+        return defaults
+
+    def write_defaults_file(self, defaults):
+        """
+        Writes the settings to defaults.json.
+
+        They go to a temporary file first, which then replaces
+        defaults.json, so the file is always whole even when two copies of
+        FlatCAM save at the same moment.
+
+        :return: True if written.
+        """
+        path = self.defaults_file()
+        temp = "%s.%d.tmp" % (path, os.getpid())
+        try:
+            with open(temp, "w") as f:
+                json.dump(defaults, f)
+            for attempt in range(5):
+                try:
+                    os.replace(temp, path)
+                    return True
+                except PermissionError:
+                    # Another copy of FlatCAM is reading or replacing it.
+                    time.sleep(0.05)
+            os.replace(temp, path)
+            return True
+        except OSError as e:
+            App.log.error("Failed to write defaults: %s" % e)
+            self.inform.emit("[error] Failed to write defaults to file.")
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+            return False
+
     def load_defaults(self):
         """
         Loads the aplication's default settings from defaults.json into
@@ -964,21 +1045,8 @@ class App(QtCore.QObject):
 
         :return: None
         """
-        try:
-            f = open(self.data_path + "/defaults.json")
-            options = f.read()
-            f.close()
-        except IOError:
-            self.log.error("Could not load defaults file.")
-            self.inform.emit("ERROR: Could not load defaults file.")
-            return
-
-        try:
-            defaults = json.loads(options)
-        except:
-            e = sys.exc_info()[0]
-            App.log.error(str(e))
-            self.inform.emit("ERROR: Failed to parse defaults file.")
+        defaults = self.read_defaults_file()
+        if defaults is None:
             return
         # Settings saved by older versions keep the old coordinate format,
         # which runs X and Y together. It was never a user choice.
@@ -1223,24 +1291,8 @@ class App(QtCore.QObject):
         self.report_usage("save_defaults")
 
         ## Read options from file ##
-        try:
-            f = open(self.data_path + "/defaults.json")
-            options = f.read()
-            f.close()
-        except:
-            e = sys.exc_info()[0]
-            App.log.error("Could not load defaults file.")
-            App.log.error(str(e))
-            self.inform.emit("[error] Could not load defaults file.")
-            return
-
-        try:
-            defaults = json.loads(options)
-        except:
-            e = sys.exc_info()[0]
-            App.log.error("Failed to parse defaults file.")
-            App.log.error(str(e))
-            self.inform.emit("[error] Failed to parse defaults file.")
+        defaults = self.read_defaults_file()
+        if defaults is None:
             return
 
         # Update options
@@ -1248,12 +1300,7 @@ class App(QtCore.QObject):
         defaults.update(self.defaults)
 
         # Save update options
-        try:
-            f = open(self.data_path + "/defaults.json", "w")
-            json.dump(defaults, f)
-            f.close()
-        except:
-            self.inform.emit("[error] Failed to write defaults to file.")
+        if not self.write_defaults_file(defaults):
             return
 
         if not silent:
