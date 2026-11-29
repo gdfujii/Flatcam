@@ -122,15 +122,18 @@ class DblSidedTool(FlatCAMTool):
         form_layout.addRow("", self.origin_cb)
 
         ## Mirror axis from the alignment holes
-        self.auto_axis_cb = QtWidgets.QCheckBox("Mirror axis through holes 1 and 2")
+        self.auto_axis_cb = QtWidgets.QCheckBox("Mirror axis from holes 1 and 2")
         self.auto_axis_cb.setChecked(True)
         self.auto_axis_cb.setToolTip(
-            "Set the mirror axis from the alignment holes: it passes "
-            "through hole 1, and runs vertically (flip left to right, "
-            "Mirror Axis Y) unless hole 2 is more to the side of hole 1 "
-            "than above or below it, when it runs horizontally (flip top "
-            "to bottom, Mirror Axis X). Untick to set Mirror Axis and "
-            "Point yourself."
+            "Set Mirror Axis and Point from the alignment holes.\n"
+            "Holes 1 and 2 on a horizontal or vertical line: the axis is "
+            "halfway between them, so the flipped board's hole 2 lands where "
+            "hole 1 was. The top is placed by hole 1 and the bottom by hole 2, "
+            "on the same pin at the same origin. Holes side by side flip left "
+            "to right (Y); holes one above the other flip top to bottom (X).\n"
+            "Otherwise: the axis passes through hole 1, vertical unless hole 2 "
+            "is more to the side than above or below.\n"
+            "Untick to set Mirror Axis and Point yourself."
         )
         form_layout.addRow("", self.auto_axis_cb)
 
@@ -268,13 +271,30 @@ class DblSidedTool(FlatCAMTool):
         self.origin_at_first_hole()
         self.axis_from_holes()
 
+    # How far (mm) hole 2 may be off hole 1's horizontal or vertical line
+    # and still count as on it
+    IN_LINE_TOLERANCE_MM = 0.02
+
+    def in_line_tolerance(self):
+        """IN_LINE_TOLERANCE_MM in the project's units."""
+        units = str(self.app.options.get("units", "IN")).upper()
+        return self.IN_LINE_TOLERANCE_MM / (25.4 if units == "IN" else 1.0)
+
     def axis_from_holes(self):
         """
         Sets Mirror Axis and Point from the alignment holes, if "Mirror axis
-        through holes 1 and 2" is ticked and there are at least 2: the axis
-        passes through hole 1 and is vertical (Mirror Axis Y), unless hole 2
-        is further to the side of hole 1 than above or below it, when it is
+        from holes 1 and 2" is ticked and there are at least 2.
+
+        Holes 1 and 2 on one horizontal or vertical line: the axis is halfway
+        between them, at right angles to that line, so flipping the board
+        puts hole 2 where hole 1 was. One pin at the origin serves both
+        sides: hole 1 for the top, hole 2 for the bottom. On a horizontal
+        line the axis is vertical (Mirror Axis Y); on a vertical line it is
         horizontal (Mirror Axis X).
+
+        Otherwise: the axis passes through hole 1 and is vertical, unless
+        hole 2 is further to the side of hole 1 than above or below it, when
+        it is horizontal.
 
         :return: "X" or "Y", or None if nothing was set.
         """
@@ -282,9 +302,20 @@ class DblSidedTool(FlatCAMTool):
         if not self.auto_axis_cb.isChecked() or len(holes) < 2:
             return None
         (x1, y1), (x2, y2) = holes[0], holes[1]
-        # Vertical is preferred: horizontal only when clearly more sideways
-        axis = "X" if abs(x2 - x1) > abs(y2 - y1) else "Y"
-        point = "(%.4f, %.4f)" % (x1, y1)
+        dx, dy = abs(x2 - x1), abs(y2 - y1)
+        tolerance = self.in_line_tolerance()
+        in_line = (dy <= tolerance or dx <= tolerance) and max(dx, dy) > tolerance
+        if in_line:
+            # Hole 2 swaps with hole 1: axis through their midpoint
+            axis = "Y" if dy <= tolerance else "X"
+            px, py = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+        else:
+            # Vertical is preferred: horizontal only when clearly more sideways
+            axis = "X" if dx > dy else "Y"
+            px, py = x1, y1
+        # 5 decimals: the midpoint of holes given to 4 decimals stays exact,
+        # so hole 2 lands exactly where hole 1 was
+        point = "(%.5f, %.5f)" % (px, py)
         if (self.mirror_axis.get_value() == axis and self.axis_location.get_value() == "point"
                 and self.point.text() == point):
             return axis  # Already set, and already said
@@ -292,17 +323,20 @@ class DblSidedTool(FlatCAMTool):
         self.axis_location.set_value("point")
         self.point.setText(point)
         if axis == "Y":
-            how = "vertical line X = %.4f (flip left to right)" % x1
-            off = abs(x2 - x1)
+            how = "vertical line X = %.4f (flip left to right)" % px
         else:
-            how = "horizontal line Y = %.4f (flip top to bottom)" % y1
-            off = abs(y2 - y1)
-        message = "Mirror axis: the %s, through alignment hole 1." % how
-        if off > 1e-3:
+            how = "horizontal line Y = %.4f (flip top to bottom)" % py
+        if in_line:
+            message = ("Mirror axis: the %s, halfway between alignment holes 1 and 2. "
+                       "The top is placed by hole 1 and the bottom by hole 2, on the "
+                       "same pin." % how)
+        else:
+            off = dx if axis == "Y" else dy
             # A pin in hole 2 would miss the board's hole 2 once flipped
-            message = ("[warning] " + message + " Hole 2 is %.4f off that line, so after "
-                       "flipping the board it lands at its mirror image: use Create "
-                       "Alignment Drill so a pin fits there too." % off)
+            message = ("[warning] Mirror axis: the %s, through alignment hole 1. Hole 2 "
+                       "is not on a horizontal or vertical line with hole 1 (%.4f off), so "
+                       "after flipping the board it lands at its mirror image: use Create "
+                       "Alignment Drill so a pin fits there too." % (how, off))
         self.app.inform.emit(message)
         return axis
 

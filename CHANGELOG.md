@@ -200,13 +200,21 @@ amount, along with the alignment holes and mirror point in the form. CNC
 jobs can't be moved, so the tool names any that need generating again.
 G-code generated afterwards uses the new origin.
 
-With **Mirror axis through holes 1 and 2** (ticked by default), the holes
-also set Mirror Axis and Point: the axis passes through hole 1 and is
-vertical (Y, flip left to right) unless hole 2 is further to the side of
-hole 1 than above or below it, when it is horizontal (X, flip top to
-bottom). Ties go to vertical. If hole 2 is not on the axis, the tool warns
-that a pin there needs the Alignment Drill holes. Untick it to set the axis
-yourself.
+With **Mirror axis from holes 1 and 2** (ticked by default), the holes
+also set Mirror Axis and Point:
+
+- **Holes 1 and 2 on one horizontal or vertical line** (within 0.02 mm):
+  the axis is halfway between them, at right angles to the line, so the
+  flipped board's hole 2 lands exactly where hole 1 was. Both sides use the
+  same origin and the same pin: hole 1 places the top, hole 2 the bottom.
+  Holes side by side flip the board left to right (Y); holes one above the
+  other flip it top to bottom (X).
+- **Otherwise:** the axis passes through hole 1 and is vertical (Y) unless
+  hole 2 is further to the side of hole 1 than above or below it, when it
+  is horizontal (X). Ties go to vertical. The tool warns that a pin for
+  hole 2 then needs the Alignment Drill holes.
+
+Untick it to set the axis yourself.
 
 **Open...** next to Bottom Layer opens the bottom copper Gerber and chooses
 it. Opened after the origin has moved, it is moved by the same amount.
@@ -326,11 +334,13 @@ marks that line for the Double-Sided tool.
      **Pick on Plot**, click two to four drill holes on the plot (each click
      takes the nearest hole of a shown drill file, marked with a numbered
      red ring; click a ring again to drop it), then click **Pick on Plot**
-     again. For pins in the board's own holes, pick holes 1 and 2 on one
-     vertical line (or one horizontal line).
-   - **Mirror axis through holes 1 and 2** (ticked by default) fills in
-     Mirror Axis and Point from the holes, as described above, so you can
-     skip those two fields and step 3.
+     again. **Pick holes 1 and 2 on one horizontal line** (side by side)
+     to flip left to right, or on one vertical line to flip top to bottom.
+   - **Mirror axis from holes 1 and 2** (ticked by default) fills in Mirror
+     Axis and Point from the holes, as described above, so you can skip
+     those two fields and step 3. With holes in line, the top side is
+     placed by a pin through hole 1 at X0 Y0, and the bottom side by the
+     same pin through hole 2.
    - Drill diam.: your pin diameter, for example `3.0`
    - **Set origin at first hole** (ticked by default): the first alignment
      hole becomes X0 Y0. When picking finishes, or when you click Create
@@ -363,8 +373,10 @@ register with it.
 
 ### 6. Side 2: bottom, board flipped left to right
 
-1. Unclamp the board and turn it over left to right. Fit it onto pins in
-   the alignment holes and clamp it.
+1. Unclamp the board and turn it over left to right (top to bottom if the
+   tool chose Mirror Axis X). Fit it onto pins in the alignment holes and
+   clamp it. With holes 1 and 2 in line, hole 2 now sits on the pin at
+   X0 Y0 where hole 1 was.
 2. In the Double-Sided PCB Tool (same Mirror Axis and Box or Point as above),
    choose the **bottom copper Gerber** as Bottom Layer and click **Mirror
    Object**. It flips in place on the plot.

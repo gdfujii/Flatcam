@@ -328,30 +328,38 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
     def chosen(self):
         return self.fc.collection.object_list[self.tool.object_combo.currentIndex()]
 
-    def test_whole_workflow_vertical_axis(self):
+    def test_whole_workflow_holes_side_by_side(self):
         # Bottom copper opened from the tool, and chosen as the Bottom Layer
         bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
         self.assertIs(self.chosen(), bottom)
         top = self.fc.collection.get_by_name('Top')
         top_before, bottom_before = top.bounds(), bottom.bounds()
 
-        # Hole 2 straight above hole 1: vertical axis, flip left to right
-        first, second = self.hole(-5.65, -0.059), self.hole(-5.65, 1.299)
-        self.pick(first, second, self.hole(1.832, 0.0))
+        # Holes 1 and 2 on a horizontal line: flip left to right about the
+        # line halfway between them, so hole 2 lands where hole 1 was
+        first, second = self.hole(1.311, 0.0), self.hole(1.832, 0.0)
+        self.pick(first, second, self.hole(1.85, 2.657))
         dx, dy = -first[0], -first[1]
+        half = 0.5 * (second[0] - first[0])
         self.assertEqual(self.tool.typed_holes()[0], (0.0, 0.0))
         self.assertEqual(self.tool.mirror_axis.get_value(), "Y")
-        self.assertEqual(eval(self.tool.point.text()), (0.0, 0.0))
+        self.assertAlmostEqual(eval(self.tool.point.text())[0], half, places=9)
+        self.assertEqual(eval(self.tool.point.text())[1], 0.0)
+        self.assertTrue(any("halfway between alignment holes 1 and 2" in m for m in self.messages))
         for a, b in zip(top.bounds(), (top_before[0] + dx, top_before[1] + dy,
                                        top_before[2] + dx, top_before[3] + dy)):
             self.assertAlmostEqual(a, b)
 
         self.tool.on_mirror()
+        m = eval(self.tool.point.text())[0]
         xmin, ymin, xmax, ymax = (bottom_before[0] + dx, bottom_before[1] + dy,
                                   bottom_before[2] + dx, bottom_before[3] + dy)
-        for a, b in zip(bottom.bounds(), (-xmax, ymin, -xmin, ymax)):
-            self.assertAlmostEqual(a, b)
-        self.assertIn("Mirrored simple1.gbr left to right, about the line X = 0.0000.", self.messages)
+        for a, b in zip(bottom.bounds(), (2 * m - xmax, ymin, 2 * m - xmin, ymax)):
+            self.assertAlmostEqual(a, b, places=6)
+        self.assertIn("Mirrored simple1.gbr left to right, about the line X = %.4f." % m, self.messages)
+        # Hole 2, flipped the same way, is at the origin: the same pin
+        x2 = second[0] + dx
+        self.assertAlmostEqual(2 * m - x2, 0.0, places=9)
         # Mirror again from the form: the origin is not moved a second time
         self.tool.on_mirror()
         for a, b in zip(bottom.bounds(), (xmin, ymin, xmax, ymax)):
@@ -363,24 +371,46 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         self.app.processEvents()
         self.drills.ui.tools_table.selectAll()
         self.drills.on_create_cncjob_button_click()
-        gcode = self.wait_for('case1.drl_cnc').gcode
-        self.assertRegex(gcode, r"X0?\.0000 ?Y0?\.0000")
-        x2, y2 = second[0] + dx, second[1] + dy
-        self.assertIn("%.4f" % y2, gcode)
-        self.assertNotIn("X-5.6500", gcode.replace(" ", ""))  # Old coordinates gone
+        gcode = self.wait_for('case1.drl_cnc').gcode.replace(" ", "")
+        self.assertRegex(gcode, r"X0?\.0000Y0?\.0000")
+        self.assertIn("X%.4fY%.4f" % (x2, 0.0), gcode)
+        self.assertNotIn("X1.3110Y0.0000", gcode)  # Old coordinates gone
 
-    def test_hole_2_to_the_side_gives_horizontal_axis(self):
+    def test_holes_one_above_the_other_flip_top_to_bottom(self):
+        first, second = self.hole(-5.65, -0.059), self.hole(-5.65, 1.299)
+        self.pick(first, second)
+        half = 0.5 * (second[1] - first[1])
+        self.assertEqual(self.tool.mirror_axis.get_value(), "X")
+        px, py = eval(self.tool.point.text())
+        self.assertAlmostEqual(px, 0.5 * (second[0] - first[0]), places=5)
+        self.assertAlmostEqual(py, half, places=5)
+        self.assertTrue(any("horizontal line Y = %.4f" % half in m and "halfway" in m
+                            for m in self.messages))
+
+    def test_in_line_holes_make_one_pin_hole_pair(self):
+        # Hole 1 and hole 2 are each other's mirror images: drilled once each
+        self.tool.drill_dia.set_value(0.125)
+        self.tool.alignment_holes.setText("(1.311, 0.0), (1.8317, 0.0)")
+        self.tool.on_create_alignment_holes()
+        drills = self.wait_for("Alignment Drills").drills
+        got = sorted((round(d["point"].x, 4), round(d["point"].y, 4)) for d in drills)
+        self.assertEqual(got, [(0.0, 0.0), (0.5207, 0.0)])
+
+    def test_hole_2_diagonal_gives_axis_through_hole_1(self):
         first, second = self.hole(-5.65, -0.059), self.hole(-4.114, -0.063)
         self.pick(first, second)
         self.assertEqual(self.tool.mirror_axis.get_value(), "X")
-        self.assertTrue(any("horizontal line Y = 0.0000" in m for m in self.messages))
+        self.assertEqual(eval(self.tool.point.text()), (0.0, 0.0))
+        self.assertTrue(any("horizontal line Y = 0.0000" in m and "Create Alignment Drill" in m
+                            for m in self.messages))
 
     def test_vertical_preferred(self):
         self.tool.origin_cb.setChecked(False)
+        # Not in line: through hole 1, vertical unless mostly sideways
         for holes, axis in (("(0, 0), (1, 1)", "Y"),      # Diagonal: vertical
                             ("(0, 0), (-2, -2)", "Y"),
                             ("(0, 0), (1, 3)", "Y"),
-                            ("(0, 0), (3, 1)", "X"),      # Mostly sideways
+                            ("(0, 0), (3, 1)", "X"),
                             ("(2, 5), (-4, 4.5)", "X")):
             self.tool.mirror_axis.set_value("X" if axis == "Y" else "Y")
             self.tool.alignment_holes.setText(holes)
