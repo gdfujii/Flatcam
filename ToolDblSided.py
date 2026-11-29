@@ -25,10 +25,15 @@ class DblSidedTool(FlatCAMTool):
         ## Layer to mirror
         self.object_combo = QtWidgets.QComboBox()
         self.object_combo.setModel(self.app.collection.model)
-        self.botlay_label = QtWidgets.QLabel("Bottom Layer:")
-        self.botlay_label.setToolTip(
-            "Layer to be mirrorer."
+        self.object_combo.setPlaceholderText("Choose the bottom copper")
+        self.object_combo.setToolTip(
+            "The bottom copper. It stays as it is on the plot, lined up with "
+            "the top copper (Gerber files show the bottom as seen from the "
+            "top). G-code made from it, or from geometry made from it, is "
+            "mirrored when it is generated, so it cuts the board turned over."
         )
+        self.botlay_label = QtWidgets.QLabel("Bottom Layer:")
+        self.botlay_label.setToolTip(self.object_combo.toolTip())
         self.open_bottom_button = QtWidgets.QPushButton("Open...")
         self.open_bottom_button.setToolTip(
             "Open the bottom copper (Gerber) file and choose it as the "
@@ -39,6 +44,9 @@ class DblSidedTool(FlatCAMTool):
         bottom_row.addWidget(self.object_combo, 1)
         bottom_row.addWidget(self.open_bottom_button)
         form_layout.addRow(self.botlay_label, bottom_row)
+        self.bottom_status = QtWidgets.QLabel()
+        self.bottom_status.setWordWrap(True)
+        form_layout.addRow("", self.bottom_status)
 
         ## Axis
         self.mirror_axis = RadioSet([{'label': 'X', 'value': 'X'},
@@ -177,9 +185,10 @@ class DblSidedTool(FlatCAMTool):
         )
         self.mirror_object_button = QtWidgets.QPushButton("Mirror Object")
         self.mirror_object_button.setToolTip(
-            "Mirrors (flips) the specified object around "
-            "the specified axis. Does not create a new "
-            "object, but modifies it."
+            "Mirrors (flips) the object in Bottom Layer on the plot "
+            "around the specified axis. Not needed for the bottom "
+            "copper: its G-code is mirrored when generated. A bottom "
+            "copper mirrored here is not mirrored again."
         )
         hlay.addWidget(self.create_alignment_hole_button)
         hlay.addWidget(self.mirror_object_button)
@@ -191,6 +200,8 @@ class DblSidedTool(FlatCAMTool):
         self.mirror_object_button.clicked.connect(self.on_mirror)
         self.pick_button.toggled.connect(self.on_pick_toggled)
         self.open_bottom_button.clicked.connect(self.on_open_bottom)
+        # Only a choice made in the list (not one made by code) marks the bottom
+        self.object_combo.activated.connect(self.on_bottom_chosen)
         self.index_deeper_cb.toggled.connect(self.on_index_depth_changed)
         self.index_depth.editingFinished.connect(self.on_index_depth_changed)
 
@@ -204,6 +215,9 @@ class DblSidedTool(FlatCAMTool):
         # How far the project was moved by move_origin(), in total, so that
         # a file opened afterwards with "Open..." can be moved the same way
         self.origin_shift = (0.0, 0.0)
+
+        # The object chosen as the bottom copper
+        self.bottom_object = None
 
         # The layer to mirror is the copper, even if a drill file was opened first
         self.app.collection.model.rowsInserted.connect(lambda *args: self.choose_bottom_layer())
@@ -225,6 +239,9 @@ class DblSidedTool(FlatCAMTool):
         FlatCAMTool.run(self)
         self.choose_bottom_layer()
         self.show_index_depth()
+
+    # Value of an object's options["side"] when its G-code is to be mirrored
+    BOTTOM = "bottom"
 
     def units(self):
         return str(self.app.options.get("units", "IN")).upper()
@@ -275,23 +292,64 @@ class DblSidedTool(FlatCAMTool):
 
     def choose_bottom_layer(self):
         """
-        Shows a Gerber object in "Bottom Layer" if it shows something else:
-        the one selected in the project, or else the last one opened. Left
-        alone if it already shows a Gerber, or if there is none.
+        Shows the bottom copper in "Bottom Layer": the object chosen as the
+        bottom, or the last Gerber marked as the bottom (as in a project
+        opened again). Shows "Choose the bottom copper" if there is none.
         """
         objects = self.app.collection.object_list
-        index = self.object_combo.currentIndex()
-        if 0 <= index < len(objects) and isinstance(objects[index], FlatCAMGerber):
-            return
-        active = self.app.collection.get_active()
-        gerbers = [obj for obj in objects if isinstance(obj, FlatCAMGerber)]
-        if isinstance(active, FlatCAMGerber):
-            choice = active
-        elif gerbers:
-            choice = gerbers[-1]
+        if self.bottom_object not in objects:
+            marked = [obj for obj in objects if isinstance(obj, FlatCAMGerber)
+                      and obj.options.get("side") == self.BOTTOM]
+            self.bottom_object = marked[-1] if marked else None
+        index = objects.index(self.bottom_object) if self.bottom_object is not None else -1
+        if self.object_combo.currentIndex() != index:
+            self.object_combo.setCurrentIndex(index)
+        self.show_bottom_status()
+
+    def show_bottom_status(self):
+        obj = self.bottom_object
+        if obj is None:
+            text = ("Choose the bottom copper in the list, or click \"Open...\". "
+                    "It is not mirrored on the plot.")
+        elif obj.options.get("side") == self.BOTTOM:
+            text = ("Lined up with the top on the plot. Its G-code is mirrored when "
+                    "generated, about the axis from the alignment holes.")
         else:
-            return
-        self.object_combo.setCurrentIndex(objects.index(choice))
+            text = "Mirrored on the plot already, so its G-code is not mirrored again."
+        self.bottom_status.setText(text)
+
+    def on_bottom_chosen(self, index):
+        objects = self.app.collection.object_list
+        if 0 <= index < len(objects):
+            self.set_bottom(objects[index])
+
+    def set_bottom(self, obj):
+        """
+        Makes ``obj`` (a Gerber or Geometry object) the bottom copper. It is
+        not mirrored: its G-code, and that of geometry made from it, is
+        mirrored when generated (see bottom_mirror()). Another Gerber chosen
+        before stops being the bottom.
+
+        :return: Whether it was taken.
+        """
+        if not isinstance(obj, (FlatCAMGerber, FlatCAMGeometry)):
+            self.app.inform.emit("[warning] The bottom copper is a Gerber (or Geometry) "
+                                 "object. %s is drilled from the top." % obj.options["name"])
+            self.bottom_object = None
+            self.choose_bottom_layer()
+            return False
+        if obj is self.bottom_object and obj.options.get("side") == self.BOTTOM:
+            return True
+        for other in self.app.collection.get_list():
+            if other is not obj and isinstance(other, FlatCAMGerber) \
+                    and other.options.get("side") == self.BOTTOM:
+                del other.options["side"]
+        obj.options["side"] = self.BOTTOM
+        self.bottom_object = obj
+        self.choose_bottom_layer()
+        self.app.inform.emit("Bottom copper: %s. It stays lined up with the top on the plot; "
+                             "its G-code is mirrored when generated." % obj.options["name"])
+        return True
 
     def mirror_origin(self):
         """
@@ -350,27 +408,25 @@ class DblSidedTool(FlatCAMTool):
         units = str(self.app.options.get("units", "IN")).upper()
         return self.IN_LINE_TOLERANCE_MM / (25.4 if units == "IN" else 1.0)
 
-    def axis_from_holes(self):
+    def holes_axis(self, holes):
         """
-        Sets Mirror Axis and Point from the alignment holes, if "Mirror axis
-        from holes 1 and 2" is ticked and there are at least 2.
+        The mirror axis given by alignment holes 1 and 2 (at least 2 holes).
 
         Holes 1 and 2 on one horizontal or vertical line: the axis is halfway
         between them, at right angles to that line, so flipping the board
         puts hole 2 where hole 1 was. One pin at the origin serves both
         sides: hole 1 for the top, hole 2 for the bottom. On a horizontal
-        line the axis is vertical (Mirror Axis Y); on a vertical line it is
-        horizontal (Mirror Axis X).
+        line the axis is vertical ("Y"); on a vertical line it is horizontal
+        ("X").
 
         Otherwise: the axis passes through hole 1 and is vertical, unless
         hole 2 is further to the side of hole 1 than above or below it, when
         it is horizontal.
 
-        :return: "X" or "Y", or None if nothing was set.
+        :return: (axis, (px, py), in_line, off): "X" or "Y", a point on the
+            axis, whether the holes are in line, and how far hole 2 is off
+            the line through hole 1 at right angles to the axis.
         """
-        holes = self.typed_holes()
-        if not self.auto_axis_cb.isChecked() or len(holes) < 2:
-            return None
         (x1, y1), (x2, y2) = holes[0], holes[1]
         dx, dy = abs(x2 - x1), abs(y2 - y1)
         tolerance = self.in_line_tolerance()
@@ -383,6 +439,27 @@ class DblSidedTool(FlatCAMTool):
             # Vertical is preferred: horizontal only when clearly more sideways
             axis = "X" if dx > dy else "Y"
             px, py = x1, y1
+        return axis, (px, py), in_line, (dx if axis == "Y" else dy)
+
+    @staticmethod
+    def describe_axis(axis, point):
+        px, py = point
+        if axis == "Y":
+            return "vertical line X = %.4f (flip left to right)" % px
+        return "horizontal line Y = %.4f (flip top to bottom)" % py
+
+    def axis_from_holes(self):
+        """
+        Sets Mirror Axis and Point from the alignment holes (see
+        holes_axis()), if "Mirror axis from holes 1 and 2" is ticked and
+        there are at least 2.
+
+        :return: "X" or "Y", or None if nothing was set.
+        """
+        holes = self.typed_holes()
+        if not self.auto_axis_cb.isChecked() or len(holes) < 2:
+            return None
+        axis, (px, py), in_line, off = self.holes_axis(holes)
         # 5 decimals: the midpoint of holes given to 4 decimals stays exact,
         # so hole 2 lands exactly where hole 1 was
         point = "(%.5f, %.5f)" % (px, py)
@@ -392,16 +469,12 @@ class DblSidedTool(FlatCAMTool):
         self.mirror_axis.set_value(axis)
         self.axis_location.set_value("point")
         self.point.setText(point)
-        if axis == "Y":
-            how = "vertical line X = %.4f (flip left to right)" % px
-        else:
-            how = "horizontal line Y = %.4f (flip top to bottom)" % py
+        how = self.describe_axis(axis, (px, py))
         if in_line:
             message = ("Mirror axis: the %s, halfway between alignment holes 1 and 2. "
                        "The top is placed by hole 1 and the bottom by hole 2, on the "
                        "same pin." % how)
         else:
-            off = dx if axis == "Y" else dy
             # A pin in hole 2 would miss the board's hole 2 once flipped
             message = ("[warning] Mirror axis: the %s, through alignment hole 1. Hole 2 "
                        "is not on a horizontal or vertical line with hole 1 (%.4f off), so "
@@ -410,9 +483,58 @@ class DblSidedTool(FlatCAMTool):
         self.app.inform.emit(message)
         return axis
 
+    def bottom_mirror(self, name):
+        """
+        How to mirror the G-code of the bottom copper object ``name`` as it
+        is generated: from alignment holes 1 and 2 if "Mirror axis from
+        holes 1 and 2" is ticked and there are 2 (see holes_axis()),
+        otherwise from Mirror Axis and Point/Box in this tool. Holes being
+        picked are applied first.
+
+        :return: (axis, (px, py), message saying how it was decided), or
+            None, after saying what is missing.
+        """
+        if self.pick_button.isChecked():
+            self.pick_button.setChecked(False)  # Applies the holes
+        holes = self.typed_holes()
+        if self.auto_axis_cb.isChecked() and len(holes) >= 2:
+            axis, point, in_line, off = self.holes_axis(holes)
+            (x1, y1), (x2, y2) = holes[0], holes[1]
+            if in_line:
+                why = ("halfway between alignment holes 1 (%.4f, %.4f) and 2 (%.4f, %.4f), "
+                       "which are in line. Turn the board over and put hole 2 on the pin "
+                       "hole 1 was on." % (x1, y1, x2, y2))
+            else:
+                why = ("through alignment hole 1 (%.4f, %.4f), %s because hole 2 "
+                       "(%.4f, %.4f) is not in line with it%s. Turn the board over with "
+                       "hole 1 on the same pin."
+                       % (x1, y1, "horizontal" if axis == "X" else "vertical", x2, y2,
+                          " and is more to the side" if axis == "X" else ""))
+        else:
+            if self.axis_location.get_value() == "point" and not self.point.text().strip():
+                self.app.inform.emit(
+                    "[warning] %s is the bottom copper, so its G-code is mirrored, but there "
+                    "is no mirror axis. Pick alignment holes 1 and 2 in the Double-Sided PCB "
+                    "Tool, or set Mirror Axis and Point there. Not generated." % name)
+                return None
+            point = self.mirror_origin()
+            if point is None:
+                self.app.inform.emit("[warning] %s is the bottom copper: set its mirror axis "
+                                     "in the Double-Sided PCB Tool. Not generated." % name)
+                return None
+            axis = self.mirror_axis.get_value()
+            source = ("its Point" if self.axis_location.get_value() == "point"
+                      else "the middle of its Box")
+            why = ("as set in the Double-Sided PCB Tool (Mirror Axis %s, through %s)."
+                   % (axis, source))
+        how = self.describe_axis(axis, point)
+        message = "Bottom copper %s mirrored about the %s, %s" % (name, how, why)
+        return axis, point, message
+
     def forget_shift_if_empty(self):
         if self.app.collection.model.rowCount() == 0:
             self.origin_shift = (0.0, 0.0)
+        self.choose_bottom_layer()
 
     def on_open_bottom(self):
         """Opens the bottom copper Gerber and chooses it as the Bottom Layer."""
@@ -449,8 +571,7 @@ class DblSidedTool(FlatCAMTool):
             obj.plot()
             self.app.inform.emit("Opened %s, moved by (%.4f, %.4f) like the rest of the "
                                  "project." % (obj.options["name"], sx, sy))
-        objects = self.app.collection.get_list()
-        self.object_combo.setCurrentIndex(objects.index(obj))
+        self.set_bottom(obj)
         return obj
 
     def origin_at_first_hole(self):
@@ -696,7 +817,13 @@ class DblSidedTool(FlatCAMTool):
             how = "top to bottom, about the line Y = %.4f" % py
         else:
             how = "left to right, about the line X = %.4f" % px
-        self.app.inform.emit("Mirrored %s %s." % (fcobj.options["name"], how))
+        message = "Mirrored %s %s." % (fcobj.options["name"], how)
+        if fcobj.options.get("side") == self.BOTTOM:
+            # Mirrored on the plot now: its G-code must not be mirrored again
+            del fcobj.options["side"]
+            message += " Its G-code is no longer mirrored when generated."
+            self.show_bottom_status()
+        self.app.inform.emit(message)
 
     def on_toggle_pointbox(self):
         if self.axis_location.get_value() == "point":

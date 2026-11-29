@@ -247,27 +247,42 @@ class MirrorTestCase(unittest.TestCase):
         self.tool = self.fc.dblsidedtool
 
     def chosen(self):
-        return self.fc.collection.object_list[self.tool.object_combo.currentIndex()]
+        index = self.tool.object_combo.currentIndex()
+        return self.fc.collection.object_list[index] if index >= 0 else None
 
-    def test_bottom_layer_is_the_copper_when_drills_opened_first(self):
-        self.tool.run()
+    def test_no_bottom_until_one_is_chosen(self):
+        # The only copper may well be the top: it is not taken as the bottom
         self.fc.open_excellon('tests/excellon_files/case1.drl')
         self.fc.open_gerber('tests/gerber_files/simple1.gbr')
-        self.assertEqual(self.chosen().options["name"], "simple1.gbr")
+        self.tool.run()
+        self.assertIsNone(self.chosen())
+        self.assertIn("Choose the bottom copper", self.tool.bottom_status.text())
+        self.assertNotIn("side", self.fc.collection.get_by_name("simple1.gbr").options)
 
-    def test_bottom_layer_chosen_when_tool_opens(self):
+    def test_choosing_in_the_list_marks_the_bottom(self):
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname="Top")
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname="Bottom")
+        self.tool.run()
+        top, bottom = (self.fc.collection.get_by_name(n) for n in ("Top", "Bottom"))
+        self.tool.on_bottom_chosen(0)  # As the list reports a choice
+        self.assertEqual(top.options.get("side"), "bottom")
+        self.tool.on_bottom_chosen(1)  # Changed mind: only one bottom
+        self.assertNotIn("side", top.options)
+        self.assertEqual(bottom.options["side"], "bottom")
+        self.assertIs(self.chosen(), bottom)
+        self.assertIn("mirrored when generated", self.tool.bottom_status.text())
+        # Kept when more objects are opened
         self.fc.open_excellon('tests/excellon_files/case1.drl')
-        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
-        self.tool.object_combo.setCurrentIndex(0)  # The drill file
         self.tool.run()
-        self.assertEqual(self.chosen().options["name"], "simple1.gbr")
+        self.assertIs(self.chosen(), bottom)
 
-    def test_a_chosen_gerber_is_kept(self):
-        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
-        self.fc.open_gerber('tests/gerber_files/simple1.gbr')  # A second copy
-        self.tool.object_combo.setCurrentIndex(0)
+    def test_drill_file_is_not_a_bottom(self):
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
         self.tool.run()
-        self.assertEqual(self.tool.object_combo.currentIndex(), 0)
+        self.tool.on_bottom_chosen(0)
+        self.assertNotIn("side", self.fc.collection.get_by_name("case1.drl").options)
+        self.assertIsNone(self.chosen())
+        self.assertTrue(any("drilled from the top" in m for m in self.messages))
 
     def test_mirror_flips_the_copper_and_says_so(self):
         self.fc.open_excellon('tests/excellon_files/case1.drl')
@@ -275,6 +290,7 @@ class MirrorTestCase(unittest.TestCase):
         self.tool.run()
         gerber = self.fc.collection.get_by_name("simple1.gbr")
         drills = self.fc.collection.get_by_name("case1.drl")
+        self.tool.set_bottom(gerber)
         drill_bounds = drills.bounds()
         xmin, ymin, xmax, ymax = gerber.bounds()
         self.tool.mirror_axis.set_value("X")
@@ -285,12 +301,17 @@ class MirrorTestCase(unittest.TestCase):
         for a, b in zip(got, (xmin, -ymax, xmax, -ymin)):
             self.assertAlmostEqual(a, b, places=6)
         self.assertEqual(drills.bounds(), drill_bounds)  # Not the drill file
-        self.assertIn("Mirrored simple1.gbr top to bottom, about the line Y = 0.0000.", self.messages)
+        # Mirrored on the plot: its G-code must not be mirrored again
+        self.assertIn("Mirrored simple1.gbr top to bottom, about the line Y = 0.0000. "
+                      "Its G-code is no longer mirrored when generated.", self.messages)
+        self.assertNotIn("side", gerber.options)
+        self.assertIn("not mirrored again", self.tool.bottom_status.text())
 
     def test_mirror_without_a_point_says_what_is_missing(self):
         self.fc.open_gerber('tests/gerber_files/simple1.gbr')
         self.tool.run()
         gerber = self.fc.collection.get_by_name("simple1.gbr")
+        self.tool.set_bottom(gerber)
         before = gerber.bounds()
         self.tool.axis_location.set_value("point")
         for text in ("", "(1, 2", "abc"):
@@ -299,12 +320,28 @@ class MirrorTestCase(unittest.TestCase):
             self.assertEqual(gerber.bounds(), before)
         self.assertEqual(sum("Enter the point the mirror axis passes through" in m for m in self.messages), 3)
 
+    def test_mirrored_paths_keep_the_cutting_direction(self):
+        from shapely.geometry import LinearRing
+        from camlib import Geometry
+        from FlatCAMObj import mirrored_paths
+        geo = Geometry()
+        ring = LinearRing([(1, 1), (3, 1), (3, 2), (1, 2)])
+        geo.solid_geometry = [ring]
+        for axis, expected in (("Y", [(9, 1), (7, 1), (7, 2), (9, 2)]),
+                               ("X", [(1, -1), (3, -1), (3, -2), (1, -2)])):
+            path, = mirrored_paths(geo, axis, (5, 0)).solid_geometry
+            self.assertEqual(sorted(path.coords[:-1]), sorted(expected))
+            # Around the copper the same way as on the top: the mirror
+            # turns a ring the other way, and reversing it turns it back
+            self.assertEqual(path.is_ccw, ring.is_ccw)
+        self.assertEqual(geo.solid_geometry, [ring])  # The original is unchanged
+
 
 class DoubleSidedWorkflowTestCase(unittest.TestCase):
     """
     Top copper, then the drill file, then the tool: open the bottom copper
     from the tool, pick 2 to 4 holes, origin at hole 1, axis from hole 2,
-    mirror, then generate G-code in the new coordinates.
+    then generate G-code in the new coordinates, the bottom's mirrored.
     """
 
     wait_for = PickAlignmentHolesTestCase.wait_for
@@ -329,12 +366,25 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
     def chosen(self):
         return self.fc.collection.object_list[self.tool.object_combo.currentIndex()]
 
+    def cut_bounds(self, job):
+        bounds = [g["geom"].bounds for g in job.gcode_parsed
+                  if g["kind"][0] == "C" and not g["geom"].is_empty]
+        return (min(b[0] for b in bounds), min(b[1] for b in bounds),
+                max(b[2] for b in bounds), max(b[3] for b in bounds))
+
+    def isolation_job(self, gerber):
+        gerber.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
+        geo = self.fc.collection.get_by_name(gerber.options["name"] + "_iso")
+        geo.generatecncjob(use_thread=False, segmentlength=None)
+        return geo, self.fc.collection.get_by_name(gerber.options["name"] + "_iso_cnc")
+
     def test_whole_workflow_holes_side_by_side(self):
         # Bottom copper opened from the tool, and chosen as the Bottom Layer
         bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
         self.assertIs(self.chosen(), bottom)
+        self.assertEqual(bottom.options["side"], "bottom")
         top = self.fc.collection.get_by_name('Top')
-        top_before, bottom_before = top.bounds(), bottom.bounds()
+        top_before = top.bounds()
 
         # Holes 1 and 2 on a horizontal line: flip left to right about the
         # line halfway between them, so hole 2 lands where hole 1 was
@@ -345,28 +395,43 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         self.assertEqual(self.tool.typed_holes()[0], (0.0, 0.0))
         self.assertEqual(self.tool.mirror_axis.get_value(), "Y")
         self.assertAlmostEqual(eval(self.tool.point.text())[0], half, places=9)
-        self.assertEqual(eval(self.tool.point.text())[1], 0.0)
         self.assertTrue(any("halfway between alignment holes 1 and 2" in m for m in self.messages))
-        for a, b in zip(top.bounds(), (top_before[0] + dx, top_before[1] + dy,
-                                       top_before[2] + dx, top_before[3] + dy)):
+        moved = (top_before[0] + dx, top_before[1] + dy, top_before[2] + dx, top_before[3] + dy)
+        for a, b in zip(top.bounds(), moved):
+            self.assertAlmostEqual(a, b)
+        # Not mirrored on the plot: the bottom lines up with the top (the
+        # same file here), moved with it
+        for a, b in zip(bottom.bounds(), moved):
             self.assertAlmostEqual(a, b)
 
-        self.tool.on_mirror()
-        m = eval(self.tool.point.text())[0]
-        xmin, ymin, xmax, ymax = (bottom_before[0] + dx, bottom_before[1] + dy,
-                                  bottom_before[2] + dx, bottom_before[3] + dy)
-        for a, b in zip(bottom.bounds(), (2 * m - xmax, ymin, 2 * m - xmin, ymax)):
-            self.assertAlmostEqual(a, b, places=6)
-        self.assertIn("Mirrored simple1.gbr left to right, about the line X = %.4f." % m, self.messages)
+        # The top's G-code is as it is; the bottom's is mirrored about the
+        # axis, without anything else to click, and says how it was decided
+        top_geo, top_job = self.isolation_job(top)
+        bottom_geo, bottom_job = self.isolation_job(bottom)
+        self.assertEqual(bottom_geo.options["side"], "bottom")
+        self.assertNotIn("side", top_geo.options)
+        m = half
+        xmin, ymin, xmax, ymax = self.cut_bounds(top_job)
+        for a, b in zip(self.cut_bounds(bottom_job), (2 * m - xmax, ymin, 2 * m - xmin, ymax)):
+            self.assertAlmostEqual(a, b, places=4)
+        self.assertEqual(self.messages[-1],
+                         "Bottom copper simple1.gbr_iso mirrored about the vertical line "
+                         "X = %.4f (flip left to right), halfway between alignment holes 1 "
+                         "(0.0000, 0.0000) and 2 (%.4f, 0.0000), which are in line. Turn "
+                         "the board over and put hole 2 on the pin hole 1 was on."
+                         % (m, second[0] + dx))
+        self.assertIn("(Bottom side: mirrored left to right about X = %.4f)" % m,
+                      bottom_job.header_comments())
+        self.assertFalse(any("Bottom side" in l for l in top_job.header_comments()))
+        # The objects themselves are not changed
+        for a, b in zip(bottom.bounds(), moved):
+            self.assertAlmostEqual(a, b)
         # Hole 2, flipped the same way, is at the origin: the same pin
         x2 = second[0] + dx
         self.assertAlmostEqual(2 * m - x2, 0.0, places=9)
-        # Mirror again from the form: the origin is not moved a second time
-        self.tool.on_mirror()
-        for a, b in zip(bottom.bounds(), (xmin, ymin, xmax, ymax)):
-            self.assertAlmostEqual(a, b)
 
-        # G-code made now is in the new coordinates: hole 1 is drilled at X0 Y0
+        # Drill G-code made now is in the new coordinates and not mirrored:
+        # hole 1 is drilled at X0 Y0
         self.fc.collection.set_all_inactive()
         self.fc.collection.set_active('case1.drl')
         self.app.processEvents()
@@ -376,6 +441,44 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         self.assertRegex(gcode, r"X0?\.0000Y0?\.0000")
         self.assertIn("X%.4fY%.4f" % (x2, 0.0), gcode)
         self.assertNotIn("X1.3110Y0.0000", gcode)  # Old coordinates gone
+
+    def test_bottom_job_from_holes_not_in_line(self):
+        bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
+        self.pick(self.hole(-5.65, -0.059), self.hole(-4.114, -0.063))
+        geo, job = self.isolation_job(bottom)
+        self.assertEqual(job.job_info["mirror"], ("X", (0.0, 0.0)))
+        self.assertIn("mirrored about the horizontal line Y = 0.0000 (flip top to bottom), "
+                      "through alignment hole 1 (0.0000, 0.0000), horizontal because hole 2",
+                      self.messages[-1])
+
+    def test_bottom_job_with_axis_set_by_hand(self):
+        bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
+        self.tool.auto_axis_cb.setChecked(False)
+        self.tool.mirror_axis.set_value("X")
+        self.tool.axis_location.set_value("point")
+        self.tool.point.setText("(0, 1)")
+        geo, job = self.isolation_job(bottom)
+        self.assertEqual(job.job_info["mirror"], ("X", (0.0, 1.0)))
+        self.assertEqual(self.messages[-1],
+                         "Bottom copper simple1.gbr_iso mirrored about the horizontal line "
+                         "Y = 1.0000 (flip top to bottom), as set in the Double-Sided PCB Tool "
+                         "(Mirror Axis X, through its Point).")
+
+    def test_bottom_job_without_an_axis_is_not_generated(self):
+        bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
+        self.tool.point.setText("")
+        bottom.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
+        self.fc.collection.get_by_name("simple1.gbr_iso").generatecncjob(use_thread=False)
+        self.assertIsNone(self.fc.collection.get_by_name("simple1.gbr_iso_cnc"))
+        self.assertTrue(any("no mirror axis" in m and "Not generated" in m for m in self.messages))
+
+    def test_bottom_mirrored_by_hand_is_not_mirrored_again(self):
+        bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
+        self.pick(self.hole(1.311, 0.0), self.hole(1.832, 0.0))
+        self.tool.on_mirror()
+        geo, job = self.isolation_job(bottom)
+        self.assertNotIn("side", geo.options)
+        self.assertNotIn("mirror", job.job_info)
 
     def test_holes_one_above_the_other_flip_top_to_bottom(self):
         first, second = self.hole(-5.65, -0.059), self.hole(-5.65, 1.299)

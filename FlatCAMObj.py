@@ -20,6 +20,7 @@ from camlib import *
 from FlatCAMCommon import LoudDict
 from FlatCAMDraw import FlatCAMDraw
 import ToolLibrary
+import shapely
 
 
 ########################################
@@ -87,6 +88,15 @@ class FlatCAMObj(QtCore.QObject):
                 self.options.update(d[attr])
             else:
                 setattr(self, attr, d[attr])
+
+    def pass_side_to(self, new_obj):
+        """
+        Marks an object made from this one (isolation, cutout, painting...)
+        as the bottom copper too, if this one is, so its G-code is mirrored
+        when generated (see DblSidedTool.set_bottom()).
+        """
+        if self.options.get("side") == "bottom":
+            new_obj.options["side"] = "bottom"
 
     def on_options_change(self, key):
         #self.emit(QtCore.SIGNAL("optionChanged()"), key)
@@ -340,6 +350,25 @@ def apply_tool_settings(geo_obj, tool):
         geo_obj.options[option] = tool[option]
 
 
+def mirrored_paths(geo_obj, axis, point):
+    """
+    A Geometry with the cutting paths of ``geo_obj`` mirrored about an
+    axis, for the G-code of the bottom copper. Each path is also reversed,
+    so the tool still goes around the copper the same way (conventional
+    milling) once the board is turned over. ``geo_obj`` is not changed.
+
+    :param axis: "X" (flip top to bottom) or "Y" (flip left to right).
+    :param point: (x, y) on the axis.
+    """
+    xscale, yscale = {"X": (1.0, -1.0), "Y": (-1.0, 1.0)}[axis]
+    mirrored = Geometry()
+    mirrored.units = geo_obj.units
+    mirrored.solid_geometry = [
+        shapely.reverse(affinity.scale(path, xscale, yscale, origin=tuple(point)))
+        for path in Geometry.flatten(geo_obj, pathonly=True)]
+    return mirrored
+
+
 def set_job_end(job_obj, end):
     """
     Sets how a CNC job finishes, from ToolLibrary.end_settings().
@@ -473,6 +502,7 @@ class FlatCAMGerber(FlatCAMObj, Gerber):
 
         def geo_init(geo_obj, app_obj):
             assert isinstance(geo_obj, FlatCAMGeometry)
+            self.pass_side_to(geo_obj)
             bounding_box = self.solid_geometry.envelope.buffer(self.options["noncoppermargin"])
             if not self.options["noncopperrounded"]:
                 bounding_box = bounding_box.envelope
@@ -489,6 +519,7 @@ class FlatCAMGerber(FlatCAMObj, Gerber):
 
         def geo_init(geo_obj, app_obj):
             assert isinstance(geo_obj, FlatCAMGeometry)
+            self.pass_side_to(geo_obj)
             # Bounding box with rounded corners
             bounding_box = self.solid_geometry.envelope.buffer(self.options["bboxmargin"])
             if not self.options["bboxrounded"]:  # Remove rounded corners
@@ -509,6 +540,7 @@ class FlatCAMGerber(FlatCAMObj, Gerber):
 
         def geo_init(geo_obj, app_obj):
             geo_obj.options["cnctooldia"] = self.options["cutouttooldia"]
+            self.pass_side_to(geo_obj)
             if tool is not None:
                 apply_tool_settings(geo_obj, tool)
             margin = self.options["cutoutmargin"] + self.options["cutouttooldia"]/2
@@ -565,6 +597,7 @@ class FlatCAMGerber(FlatCAMObj, Gerber):
         def follow_init(follow_obj, app_obj):
             # Propagate options
             follow_obj.options["cnctooldia"] = self.options["isotooldia"]
+            self.pass_side_to(follow_obj)
             follow_obj.solid_geometry = self.solid_geometry
             app_obj.inform.emit("Follow geometry created: %s" % follow_obj.options["name"])
 
@@ -627,6 +660,7 @@ class FlatCAMGerber(FlatCAMObj, Gerber):
             def iso_init(geo_obj, app_obj):
                 # Propagate options
                 geo_obj.options["cnctooldia"] = self.options["isotooldia"]
+                self.pass_side_to(geo_obj)
                 if tool is not None:
                     apply_tool_settings(geo_obj, tool)
                 geo_obj.solid_geometry = []
@@ -652,6 +686,7 @@ class FlatCAMGerber(FlatCAMObj, Gerber):
                 def iso_init(geo_obj, app_obj):
                     # Propagate options
                     geo_obj.options["cnctooldia"] = self.options["isotooldia"]
+                    self.pass_side_to(geo_obj)
                     if tool is not None:
                         apply_tool_settings(geo_obj, tool)
                     geo_obj.solid_geometry = generate_envelope (offset, i == 0)
@@ -1051,6 +1086,7 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
         def geo_init(geo_obj, app_obj):
             assert isinstance(geo_obj, FlatCAMGeometry), \
                 "Initializer expected a FlatCAMGeometry, got %s" % type(geo_obj)
+            self.pass_side_to(geo_obj)
             app_obj.progress.emit(20)
 
             geo_obj.solid_geometry = []
@@ -1370,6 +1406,11 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         if "type" in info:
             lines.append("Type: G-code from %s" % info["type"])
             lines.append("Source: %s" % info["source"])
+        if info.get("mirror"):
+            axis, (px, py) = info["mirror"]
+            lines.append("Bottom side: mirrored %s" % (
+                "left to right about X = %.4f" % px if axis == "Y"
+                else "top to bottom about Y = %.4f" % py))
         lines.append("Units: %s" % units)
         now = datetime.datetime.now()
         lines.append("Created on %s, %d %s" % (now.strftime("%A"), now.day,
@@ -1864,6 +1905,7 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
         def gen_paintarea(geo_obj, app_obj):
             assert isinstance(geo_obj, FlatCAMGeometry), \
                 "Initializer expected a FlatCAMGeometry, got %s" % type(geo_obj)
+            self.pass_side_to(geo_obj)
             #assert isinstance(app_obj, App)
 
             if self.options["paintmethod"] == "seed":
@@ -1943,6 +1985,7 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
         def gen_paintarea(geo_obj, app_obj):
             assert isinstance(geo_obj, FlatCAMGeometry), \
                 "Initializer expected a FlatCAMGeometry, got %s" % type(geo_obj)
+            self.pass_side_to(geo_obj)
 
             geo_obj.solid_geometry = []
 
@@ -2056,6 +2099,14 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
             # int or None.
             spindlespeed = self.options['spindlespeed']
 
+        # The bottom copper is shown as seen from the top: its G-code is
+        # mirrored now, as the Double-Sided PCB Tool says
+        mirror = None
+        if self.options.get("side") == "bottom":
+            mirror = self.app.dblsidedtool.bottom_mirror(self.options["name"])
+            if mirror is None:
+                return
+
         # Object initialization function for app.new_object()
         # RUNNING ON SEPARATE THREAD!
         def job_init(job_obj, app_obj):
@@ -2081,9 +2132,14 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
                                 "tool": self.options["toolname"], "tooldia": tooldia,
                                 "multidepth": bool(multidepth), "depthperpass": depthperpass,
                                 "toolchangez": toolchangez}
+            source = self
+            if mirror is not None:
+                axis, point, _ = mirror
+                source = mirrored_paths(self, axis, point)
+                job_obj.job_info["mirror"] = (axis, tuple(point))
             app_obj.progress.emit(40)
             # TODO: The tolerance should not be hard coded. Just for testing.
-            job_obj.generate_from_geometry_2(self,
+            job_obj.generate_from_geometry_2(source,
                                              tooldia=tooldia,
                                              multidepth=multidepth,
                                              depthpercut=depthperpass,
@@ -2103,6 +2159,9 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
                 with self.app.proc_container.new("Generating CNC Job."):
                     app_obj.new_object("cncjob", outname, job_init)
                     app_obj.inform.emit("CNCjob created: %s" % outname)
+                    if mirror is not None:
+                        # Last, so it stays in the status bar
+                        app_obj.inform.emit(mirror[2])
                     app_obj.progress.emit(100)
 
             # Create a promise with the name
@@ -2112,6 +2171,8 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
             self.app.worker_task.emit({'fcn': job_thread, 'params': [self.app]})
         else:
             self.app.new_object("cncjob", outname, job_init)
+            if mirror is not None:
+                self.app.inform.emit(mirror[2])
 
     def on_plot_cb_click(self, *args):  # TODO: args not needed
         if self.muted_ui:

@@ -219,6 +219,27 @@ Untick it to set the axis yourself.
 **Open...** next to Bottom Layer opens the bottom copper Gerber and chooses
 it. Opened after the origin has moved, it is moved by the same amount.
 
+**The bottom copper is no longer mirrored by hand.** Choose it in Bottom
+Layer (or open it with **Open...**) and it stays as it is on the plot, lined
+up with the top copper and the drill holes. When a CNC job is generated from
+it, or from geometry made from it (isolation, cutout, painting), the G-code
+is mirrored about the axis from alignment holes 1 and 2, as above, or about
+the Mirror Axis and Point set in the tool when "Mirror axis from holes 1 and
+2" is unticked. The status bar then says how the mirroring was decided, for
+example "Bottom copper Axis - Bottom Copper.gbr_iso mirrored about the
+vertical line X = 41.9100 (flip left to right), halfway between alignment
+holes 1 (0.0000, 0.0000) and 2 (83.8200, 0.0000), which are in line…". The
+G-code header notes it too, when comments are on. Each mirrored path is also
+reversed, so the tool still goes around the copper the same way as on the
+top. Without an axis, the bottom's CNC job is not generated and the tool
+says what to set.
+
+- Bottom Layer is empty ("Choose the bottom copper") until one is chosen:
+  with only the top copper open, the top is never taken for the bottom.
+- The choice is saved with the project.
+- **Mirror Object** is no longer needed. A bottom copper mirrored with it is
+  not mirrored again when its G-code is generated.
+
 **Drill index holes deeper** (with a depth, 6 mm by default, remembered
 between sessions) drills the alignment holes deeper than the other holes
 when a drill file's CNC job is generated, so the pins sit firmly in the
@@ -393,20 +414,20 @@ register with it.
    tool chose Mirror Axis X). Fit it onto pins in the alignment holes and
    clamp it. With holes 1 and 2 in line, hole 2 now sits on the pin at
    X0 Y0 where hole 1 was.
-2. In the Double-Sided PCB Tool (same Mirror Axis and Box or Point as above),
-   choose the **bottom copper Gerber** as Bottom Layer and click **Mirror
-   Object**. It flips in place on the plot.
+2. In the Double-Sided PCB Tool, make sure the **bottom copper Gerber** is
+   chosen as Bottom Layer (it is, if you opened it with **Open...**). Don't
+   click Mirror Object: the bottom stays lined up with the top on the plot,
+   and its G-code is mirrored when generated.
 3. **Set Z0 on the copper again**, since this is a new surface.
-4. **Bottom copper:** isolate the mirrored bottom Gerber, generate its CNC
-   job, export and run. Isolate it **after** Mirror Object: an "…_iso"
-   made from the bottom Gerber before mirroring is not flipped with it.
-   (Isolation made before the origin moved does move, but its CNC job
-   doesn't, so the simplest order is: origin and mirror first, then all
-   isolation and CNC jobs.)
+4. **Bottom copper:** isolate the bottom Gerber, generate its CNC job,
+   export and run. The status bar says how the G-code was mirrored: check
+   it names the axis you expect. (Isolation made before the origin moved
+   does move, but its CNC job doesn't, so the simplest order is: origin
+   first, then all isolation and CNC jobs.)
 
 ### 7. Board outline
 
-1. On the mirrored bottom Gerber's Selected tab, under **Board cutout**,
+1. On the bottom Gerber's Selected tab, under **Board cutout**,
    set the margin and gap size, then click **Generate Geometry**. The cutter
    and depth come from the Tool tab, and the cut is made in passes no
    deeper than the end mill's Depth/pass.
