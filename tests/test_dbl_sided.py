@@ -103,6 +103,7 @@ class PickAlignmentHolesTestCase(unittest.TestCase):
         self.assertEqual(len(self.tool.typed_holes()), 2)
 
     def test_picked_holes_make_alignment_drills_with_mirrors(self):
+        self.tool.origin_cb.setChecked(False)  # Coordinates as they are
         self.tool.mirror_axis.set_value('Y')
         self.tool.axis_location.set_value('point')
         self.tool.point.setText("(0, 0)")
@@ -138,6 +139,97 @@ class PickAlignmentHolesTestCase(unittest.TestCase):
         for _ in range(10):
             self.app.processEvents()
         self.assertIsNone(self.fc.collection.get_by_name("Alignment Drills"))
+
+
+class OriginAtFirstHoleTestCase(unittest.TestCase):
+
+    wait_for = PickAlignmentHolesTestCase.wait_for
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+        self.fc = App(user_defaults=False)
+        self.messages = []
+        self.fc.inform.connect(self.messages.append)
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
+        self.drills = self.fc.collection.get_by_name('case1.drl')
+        self.gerber = self.fc.collection.get_by_name('simple1.gbr')
+        self.holes = [(d["point"].x, d["point"].y) for d in self.drills.drills]
+        self.tool = self.fc.dblsidedtool
+        self.tool.run()
+        self.assertTrue(self.tool.origin_cb.isChecked())  # On by default
+
+    def pick(self, *holes):
+        self.tool.pick_button.setChecked(True)
+        for x, y in holes:
+            self.tool.on_pick_click(SimpleNamespace(button=1, xdata=x, ydata=y))
+        self.tool.pick_button.setChecked(False)
+
+    def test_finishing_picking_moves_first_hole_to_origin(self):
+        first, second = self.holes[2], self.holes[-1]
+        gerber_before = self.gerber.bounds()
+        self.tool.point.setText("(1.0, 0.5)")
+        self.pick(first, second)
+
+        dx, dy = -first[0], -first[1]
+        # The drill file's first picked hole is now at X0 Y0, the rest moved with it
+        moved = [(d["point"].x, d["point"].y) for d in self.drills.drills]
+        for (x, y), (mx, my) in zip(self.holes, moved):
+            self.assertAlmostEqual(mx, x + dx)
+            self.assertAlmostEqual(my, y + dy)
+        self.assertIn((0.0, 0.0), [(round(x, 9) + 0.0, round(y, 9) + 0.0) for x, y in moved])
+        # The copper moved by the same amount
+        for a, b in zip(self.gerber.bounds(), (gerber_before[0] + dx, gerber_before[1] + dy,
+                                               gerber_before[2] + dx, gerber_before[3] + dy)):
+            self.assertAlmostEqual(a, b)
+        # So did the form's holes and mirror point
+        holes = self.tool.typed_holes()
+        self.assertEqual(holes[0], (0.0, 0.0))
+        self.assertAlmostEqual(holes[1][0], round(second[0] + dx, 4), places=4)
+        px, py = eval(self.tool.point.text())
+        self.assertAlmostEqual(px, 1.0 + dx, places=4)
+        self.assertAlmostEqual(py, 0.5 + dy, places=4)
+        self.assertTrue(any("Origin moved to the first alignment hole" in m for m in self.messages))
+
+    def test_alignment_drill_starts_at_origin(self):
+        self.tool.mirror_axis.set_value('Y')
+        self.tool.drill_dia.set_value(0.125)
+        first, second = self.holes[0], self.holes[-1]
+        centre = 0.5 * (first[0] + second[0])
+        self.tool.point.setText("(%.4f, 0)" % (centre + 1.0))
+        self.tool.alignment_holes.setText("(%.4f, %.4f), (%.4f, %.4f)" % (first + second))
+        self.tool.on_create_alignment_holes()
+        drills = self.wait_for("Alignment Drills").drills
+        points = [(round(d["point"].x, 4), round(d["point"].y, 4)) for d in drills]
+        self.assertEqual(points[0], (0.0, 0.0))
+        # Mirrored about the moved axis
+        axis = centre + 1.0 - first[0]
+        self.assertAlmostEqual(points[1][0], round(2 * axis, 4), places=3)
+
+    def test_only_moved_once(self):
+        self.pick(self.holes[2], self.holes[-1])
+        after_first = [(d["point"].x, d["point"].y) for d in self.drills.drills]
+        self.tool.point.setText("(0, 0)")
+        self.tool.drill_dia.set_value(0.125)
+        self.tool.on_create_alignment_holes()  # First hole is already at the origin
+        self.assertEqual([(d["point"].x, d["point"].y) for d in self.drills.drills], after_first)
+
+    def test_unticked_leaves_coordinates_alone(self):
+        self.tool.origin_cb.setChecked(False)
+        self.pick(self.holes[2], self.holes[-1])
+        self.assertEqual([(d["point"].x, d["point"].y) for d in self.drills.drills], self.holes)
+
+    def test_cnc_jobs_are_listed_to_regenerate(self):
+        self.fc.collection.set_all_inactive()
+        self.fc.collection.set_active('case1.drl')
+        self.app.processEvents()
+        self.drills.ui.tools_table.selectAll()
+        self.drills.on_create_cncjob_button_click()
+        job = self.wait_for('case1.drl_cnc')
+        gcode = job.gcode
+        self.pick(self.holes[2], self.holes[-1])
+        self.assertEqual(job.gcode, gcode)  # Not moved
+        self.assertTrue(any("Generate these CNC jobs again: case1.drl_cnc" in m for m in self.messages))
 
 
 class MirrorTestCase(unittest.TestCase):

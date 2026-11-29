@@ -101,6 +101,18 @@ class DblSidedTool(FlatCAMTool):
         pick_row.addWidget(self.pick_status, 1)
         form_layout.addRow("", pick_row)
 
+        ## Origin at the first alignment hole
+        self.origin_cb = QtWidgets.QCheckBox("Set origin at first hole")
+        self.origin_cb.setChecked(True)
+        self.origin_cb.setToolTip(
+            "When picking finishes, or the alignment drill is created, "
+            "move every Gerber, Excellon and Geometry object so that the "
+            "first alignment hole is at X0 Y0. Zero the machine on that "
+            "hole's pin. CNC jobs can't be moved: generate them again "
+            "afterwards."
+        )
+        form_layout.addRow("", self.origin_cb)
+
         ## Drill diameter for alignment holes
         self.drill_dia = LengthEntry()
         self.dd_label = QtWidgets.QLabel("Drill diam.:")
@@ -212,7 +224,52 @@ class DblSidedTool(FlatCAMTool):
                 canvas.mpl_disconnect(self.click_subscription)
                 self.click_subscription = None
             self.clear_markers()
+            if self.picked:
+                self.origin_at_first_hole()
         self.update_pick_status()
+
+    def origin_at_first_hole(self):
+        """
+        If "Set origin at first hole" is ticked, moves the project so that the
+        first alignment hole is at X0 Y0 (see move_origin()).
+        """
+        holes = self.typed_holes()
+        if not self.origin_cb.isChecked() or not holes:
+            return
+        x, y = holes[0]
+        if abs(x) < 1e-6 and abs(y) < 1e-6:
+            return  # Already there
+        self.move_origin(x, y)
+
+    def move_origin(self, x, y):
+        """
+        Moves every Gerber, Excellon and Geometry object by (-x, -y), so that
+        the point (x, y) becomes X0 Y0, along with the alignment holes and
+        the mirror point in the form. CNC jobs are left as they are: their
+        G-code can't be moved, only generated again.
+        """
+        stale = []
+        for obj in self.app.collection.get_list():
+            if isinstance(obj, FlatCAMCNCjob):
+                stale.append(obj.options["name"])
+                continue
+            obj.offset((-x, -y))
+            obj.plot()
+
+        # The form's coordinates move with the objects
+        self.picked = [(px - x, py - y) for px, py in self.typed_holes()]
+        self.alignment_holes.setText(", ".join("(%.4f, %.4f)" % p for p in self.picked))
+        try:
+            px, py = eval(self.point.text())
+            self.point.setText("(%.4f, %.4f)" % (float(px) - x, float(py) - y))
+        except Exception:
+            pass  # No point given (yet)
+
+        self.app.on_zoom_fit(None)
+        message = "Origin moved to the first alignment hole: everything moved by (%.4f, %.4f)." % (-x, -y)
+        if stale:
+            message += " Generate these CNC jobs again: %s." % ", ".join(stale)
+        self.app.inform.emit(("[warning] " if stale else "") + message)
 
     def typed_holes(self):
         """The holes in the Alignment Holes entry, [(x, y), ...]. Empty if it can't be read."""
@@ -319,16 +376,6 @@ class DblSidedTool(FlatCAMTool):
 
     def on_create_alignment_holes(self):
         axis = self.mirror_axis.get_value()
-        origin = self.mirror_origin()
-        if origin is None:
-            return
-        px, py = origin
-
-        xscale, yscale = {"X": (1.0, -1.0), "Y": (-1.0, 1.0)}[axis]
-
-        dia = self.drill_dia.get_value()
-        tools = {"1": {"C": dia}}
-
         # Done picking, if picking
         self.pick_button.setChecked(False)
         holes = self.typed_holes()
@@ -336,6 +383,18 @@ class DblSidedTool(FlatCAMTool):
             self.app.inform.emit("[warning] No alignment holes. Type them, or click "
                                  "\"Pick on Plot\" and click at least 2 drill holes.")
             return
+        if self.mirror_origin() is None:
+            return
+        # Move the origin first, so the holes and mirror point read below are
+        # in the new coordinates
+        self.origin_at_first_hole()
+        holes = self.typed_holes()
+        px, py = self.mirror_origin()
+
+        xscale, yscale = {"X": (1.0, -1.0), "Y": (-1.0, 1.0)}[axis]
+
+        dia = self.drill_dia.get_value()
+        tools = {"1": {"C": dia}}
         drills = []
         seen = set()
 

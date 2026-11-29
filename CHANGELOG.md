@@ -193,6 +193,12 @@ counts the holes and asks for at least two. Picking continues from holes
 already typed in, and stops when the button is clicked again or the
 alignment drills are created.
 
+With **Set origin at first hole** (ticked by default), the first alignment
+hole becomes X0 Y0 when picking finishes or the alignment drills are
+created: every Gerber, Excellon and Geometry object moves by the same
+amount, along with the alignment holes and mirror point in the form. CNC
+jobs can't be moved, so the tool names any that need generating again.
+
 ### Fixes
 
 - Showing an object from code, as Mirror Object does, failed to tick its box
@@ -307,14 +313,20 @@ marks that line for the Double-Sided tool.
      red ring; click a ring again to drop it), then click **Pick on Plot**
      again.
    - Drill diam.: your pin diameter, for example `3.0`
+   - **Set origin at first hole** (ticked by default): the first alignment
+     hole becomes X0 Y0. When picking finishes, or when you click Create
+     Alignment Drill, every Gerber, drill and geometry object moves by the
+     same amount, and so do the holes and the Point in the form. CNC jobs
+     made before can't be moved; the tool lists them to generate again.
 3. Click **Create Alignment Drill**. "Alignment Drills" has your holes and
-   their mirror images on the other side of the axis. A hole whose mirror
-   image is another picked hole is drilled once.
+   their mirror images on the other side of the axis, the first hole at X0
+   Y0. A hole whose mirror image is another picked hole is drilled once.
 
 ### 5. Side 1: top, copper facing up
 
-1. Clamp the blank. Set **X0 Y0** at the board's origin and **Z0** on the
-   copper.
+1. Clamp the blank. Set **X0 Y0** at the board's origin: with "Set origin
+   at first hole", that is where the first alignment hole goes. Set **Z0**
+   on the copper.
 2. **Alignment holes:** select "Alignment Drills", tick all tools, and
    click **Generate** under Create CNC Job. They must go through the board
    into the spoilboard so the pins can sit in them. If your drilling depth
