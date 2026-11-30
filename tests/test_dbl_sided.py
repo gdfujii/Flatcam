@@ -372,6 +372,18 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         return (min(b[0] for b in bounds), min(b[1] for b in bounds),
                 max(b[2] for b in bounds), max(b[3] for b in bounds))
 
+    @staticmethod
+    def drawn_bounds(job):
+        """Extent of the cuts a CNC job draws on the plot, to 3 decimals."""
+        xs, ys = [], []
+        for patch in job.axes.patches:
+            if patch.get_alpha() != 1.0:
+                continue  # Travel
+            v = patch.get_path().vertices
+            xs += list(v[:, 0])
+            ys += list(v[:, 1])
+        return tuple(round(float(v), 3) for v in (min(xs), min(ys), max(xs), max(ys)))
+
     def isolation_job(self, gerber):
         gerber.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
         geo = self.fc.collection.get_by_name(gerber.options["name"] + "_iso")
@@ -418,8 +430,13 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
                          "Bottom copper simple1.gbr_iso mirrored about the vertical line "
                          "X = %.4f (flip left to right), halfway between alignment holes 1 "
                          "(0.0000, 0.0000) and 2 (%.4f, 0.0000), which are in line. Turn "
-                         "the board over and put hole 2 on the pin hole 1 was on."
+                         "the board over and put hole 2 on the pin hole 1 was on. The plot "
+                         "shows the job as seen from the top, on the copper."
                          % (m, second[0] + dx))
+        # Drawn mirrored back: on its isolation geometry, as the top's job
+        # is on the top's, not flipped about the axis
+        self.assertEqual(self.drawn_bounds(bottom_job), self.drawn_bounds(top_job))
+        self.assertAlmostEqual(self.cut_bounds(bottom_job)[0], 2 * m - xmax, places=4)  # G-code still mirrored
         self.assertIn("(Bottom side: mirrored left to right about X = %.4f)" % m,
                       bottom_job.header_comments())
         self.assertFalse(any("Bottom side" in l for l in top_job.header_comments()))
@@ -462,7 +479,8 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         self.assertEqual(self.messages[-1],
                          "Bottom copper simple1.gbr_iso mirrored about the horizontal line "
                          "Y = 1.0000 (flip top to bottom), as set in the Double-Sided PCB Tool "
-                         "(Mirror Axis X, through its Point).")
+                         "(Mirror Axis X, through its Point). The plot shows the job as seen "
+                         "from the top, on the copper.")
 
     def test_bottom_job_without_an_axis_is_not_generated(self):
         bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')

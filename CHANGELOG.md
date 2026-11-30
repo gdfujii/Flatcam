@@ -234,6 +234,12 @@ reversed, so the tool still goes around the copper the same way as on the
 top. Without an axis, the bottom's CNC job is not generated and the tool
 says what to set.
 
+The bottom's CNC job is drawn mirrored back, as the board is seen from the
+top, so it lies on the bottom copper and its isolation geometry instead of
+appearing a second time, flipped, across the plot. Only the G-code is
+mirrored. Its travel to and from X0 Y0 is drawn at the second alignment
+hole, which is where the machine's origin is once the board is turned over.
+
 - Bottom Layer is empty ("Choose the bottom copper") until one is chosen:
   with only the top copper open, the top is never taken for the bottom.
 - The choice is saved with the project.

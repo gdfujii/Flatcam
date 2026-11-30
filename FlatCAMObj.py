@@ -1722,7 +1722,21 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         if not FlatCAMObj.plot(self):
             return
 
-        self.plot2(self.axes, tooldia=self.options["tooldia"])
+        # The bottom copper's G-code is mirrored, for the board turned over.
+        # It is drawn mirrored back, as the board is seen from the top, so
+        # it lies on the copper and on the geometry it was made from.
+        parsed = self.gcode_parsed
+        mirror = (self.job_info or {}).get("mirror")
+        if mirror and parsed:
+            axis, point = mirror
+            xscale, yscale = {"X": (1.0, -1.0), "Y": (-1.0, 1.0)}[axis]
+            self.gcode_parsed = [dict(geo, geom=affinity.scale(geo["geom"], xscale, yscale,
+                                                               origin=tuple(point)))
+                                 for geo in parsed]
+        try:
+            self.plot2(self.axes, tooldia=self.options["tooldia"])
+        finally:
+            self.gcode_parsed = parsed
 
         self.app.plotcanvas.auto_adjust_axes()
 

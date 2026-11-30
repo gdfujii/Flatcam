@@ -528,7 +528,8 @@ class DblSidedTool(FlatCAMTool):
             why = ("as set in the Double-Sided PCB Tool (Mirror Axis %s, through %s)."
                    % (axis, source))
         how = self.describe_axis(axis, point)
-        message = "Bottom copper %s mirrored about the %s, %s" % (name, how, why)
+        message = ("Bottom copper %s mirrored about the %s, %s The plot shows the job as "
+                   "seen from the top, on the copper." % (name, how, why))
         return axis, point, message
 
     def forget_shift_if_empty(self):
