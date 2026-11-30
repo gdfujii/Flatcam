@@ -293,7 +293,33 @@ class ToolLibrary(QtWidgets.QWidget):
         """
         end = self.job_end()
         return {"z_end": from_mm(end["z_end"], units),
-                "return_to_origin": end["return_to_origin"]}
+                "return_to_origin": end["return_to_origin"] or self.double_sided()}
+
+    def double_sided(self):
+        """
+        Whether the project is a double-sided board. Its jobs always return to
+        X0 Y0, the alignment pin the board is turned over on, whatever
+        "Then return to X0 Y0" says.
+        """
+        tool = getattr(self.app, "dblsidedtool", None)
+        return tool is not None and tool.is_double_sided()
+
+    RETURN_TIP = "After lifting, go back to X0 Y0, the origin of the work."
+    RETURN_DOUBLE_SIDED_TIP = ("Always on for a double-sided board (a bottom copper is chosen\n"
+                               "in the Double-Sided PCB Tool): every job ends at X0 Y0, the\n"
+                               "alignment pin the board is turned over on.")
+
+    def show_job_end(self):
+        """
+        Shows "Then return to X0 Y0" ticked and greyed out on a double-sided
+        board, otherwise as set. The setting itself is kept for other boards.
+        """
+        double = self.double_sided()
+        self.return_cb.blockSignals(True)
+        self.return_cb.setChecked(double or self.job_end()["return_to_origin"])
+        self.return_cb.blockSignals(False)
+        self.return_cb.setEnabled(not double)
+        self.return_cb.setToolTip(self.RETURN_DOUBLE_SIDED_TIP if double else self.RETURN_TIP)
 
     def split_settings(self, units):
         """
@@ -439,7 +465,7 @@ class ToolLibrary(QtWidgets.QWidget):
         self.drilling_cb.setChecked(ops["drilling"]["enabled"])
         self.drilling_cutz.setValue(ops["drilling"]["cutz"])
         self.end_height.setValue(self.job_end()["z_end"])
-        self.return_cb.setChecked(self.job_end()["return_to_origin"])
+        self.show_job_end()
         self.split_cb.setChecked(self.split())
         self.segment_length_entry.setValue(self.segment_length())
         self.segment_length_entry.setEnabled(self.split())
@@ -528,7 +554,8 @@ class ToolLibrary(QtWidgets.QWidget):
         except ValueError:
             self.app.inform.emit("[warning] Invalid end height: %r. Enter a number greater than zero."
                                  % self.end_height.text())
-        self.job_end()["return_to_origin"] = self.return_cb.isChecked()
+        if self.return_cb.isEnabled():  # Greyed out (double-sided): not the user's choice
+            self.job_end()["return_to_origin"] = self.return_cb.isChecked()
         self.job_end()["split"] = self.split_cb.isChecked()
         try:
             self.job_end()["segment_length"] = self.segment_length_entry.value()

@@ -62,7 +62,10 @@ automatically for inch projects.
 
 - **Lift to height** (default 15 mm, never lower than the travel height),
   then the spindle stops.
-- **Then return to X0 Y0** (default on).
+- **Then return to X0 Y0** (default on). On a double-sided board (a bottom
+  copper chosen in the Double-Sided PCB Tool) it is ticked and greyed out:
+  every job, top, bottom and drilling, ends at X0 Y0, the alignment pin the
+  board is turned over on. Your setting comes back for one-sided boards.
 
 **Auto-leveling** section:
 
@@ -331,8 +334,8 @@ delete drill files from older exports.
    - Board outline: your end mill, depth = board thickness + 0.2 mm,
      for example `1.8`
    - Drilling: tick "Drill bits above", depth `1.8`
-4. Under **End of every job**: lift height `15`, return to X0 Y0 as
-   preferred. Under **Auto-leveling**, tick "Split cuts longer than" and set
+4. Under **End of every job**: lift height `15`. Return to X0 Y0 is always
+   on once the bottom copper is chosen in the Double-Sided PCB Tool. Under **Auto-leveling**, tick "Split cuts longer than" and set
    it below your height map's probe spacing (default `2`). Each isolation or
    outline object can change it on its Selected tab before Generate.
 5. In **Options → Geometry**, set **Travel Z** to `2`. Do the same under

@@ -498,6 +498,54 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         self.assertNotIn("side", geo.options)
         self.assertNotIn("mirror", job.job_info)
 
+    def test_double_sided_jobs_always_return_to_origin(self):
+        library = self.fc.tool_library
+        self.fc.defaults["cutting_job_end"]["return_to_origin"] = False
+        library.refresh()
+        # One-sided: as set
+        self.assertTrue(library.return_cb.isEnabled())
+        self.assertFalse(library.return_cb.isChecked())
+        top = self.fc.collection.get_by_name('Top')
+        geo, job = self.isolation_job(top)
+        self.assertFalse(job.return_to_origin)
+
+        # A bottom copper is chosen: ticked and greyed out, and every job,
+        # the top's too, ends at X0 Y0. The setting is kept for other boards.
+        bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
+        self.pick(self.hole(1.311, 0.0), self.hole(1.832, 0.0))
+        self.assertFalse(library.return_cb.isEnabled())
+        self.assertTrue(library.return_cb.isChecked())
+        self.assertIn("double-sided", library.return_cb.toolTip())
+        bottom.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
+        for name in ("Top_iso", "simple1.gbr_iso"):
+            self.fc.collection.get_by_name(name).generatecncjob(use_thread=False, outname=name + "_end")
+            job = self.fc.collection.get_by_name(name + "_end")
+            self.assertTrue(job.return_to_origin)
+            self.assertRegex(job.gcode.replace(" ", "").rstrip().splitlines()[-1],
+                             r"^G00X0?\.0000Y0?\.0000")
+            self.assertIn("(X,Y End: 0, 0)", job.header_comments())
+        library.on_operations_changed()
+        self.assertFalse(self.fc.defaults["cutting_job_end"]["return_to_origin"])
+
+        # Mirrored by hand: still a double-sided board
+        self.tool.on_mirror()
+        self.assertFalse(library.return_cb.isEnabled())
+
+        # While anything made from the bottom is left, it is still double-sided
+        self.fc.collection.set_all_inactive()
+        self.fc.collection.set_active('simple1.gbr')
+        self.fc.collection.delete_active()
+        self.app.processEvents()
+        self.assertFalse(library.return_cb.isEnabled())
+        # The bottom and everything made from it deleted: one-sided again, as set
+        for name in ("simple1.gbr_iso", "simple1.gbr_iso_end"):
+            self.fc.collection.set_all_inactive()
+            self.fc.collection.set_active(name)
+            self.fc.collection.delete_active()
+        self.app.processEvents()
+        self.assertTrue(library.return_cb.isEnabled())
+        self.assertFalse(library.return_cb.isChecked())
+
     def test_holes_one_above_the_other_flip_top_to_bottom(self):
         first, second = self.hole(-5.65, -0.059), self.hole(-5.65, 1.299)
         self.pick(first, second)

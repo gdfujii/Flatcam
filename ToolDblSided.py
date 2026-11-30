@@ -317,6 +317,20 @@ class DblSidedTool(FlatCAMTool):
         else:
             text = "Mirrored on the plot already, so its G-code is not mirrored again."
         self.bottom_status.setText(text)
+        # Every job on a double-sided board must end at X0 Y0
+        library = getattr(self.app, "tool_library", None)
+        if library is not None:
+            library.show_job_end()
+
+    def is_double_sided(self):
+        """
+        Whether the project is a double-sided board: a bottom copper has been
+        chosen (even if it was then mirrored by hand), or an object is marked
+        as the bottom (as in a project opened again).
+        """
+        objects = self.app.collection.object_list
+        return (self.bottom_object is not None and self.bottom_object in objects) or \
+            any(obj.options.get("side") == self.BOTTOM for obj in objects)
 
     def on_bottom_chosen(self, index):
         objects = self.app.collection.object_list
