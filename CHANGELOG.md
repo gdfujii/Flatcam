@@ -184,6 +184,11 @@ cutout and CNC jobs.
   **Edit → Object Transformation** open in their own tab, named after the
   tool.
 - Editing the tool table keeps the row you edited in view.
+- **Double-click** an object in the **Project** tab (or press Enter on it)
+  to select just that object and switch to its **Selected** tab.
+- **Save Project As** offers `.fc` files and adds `.fc` to a name typed
+  without an extension. **Open Project** lists `.fc` files. Cancelling
+  the save dialog saves nothing.
 
 ### New: picking alignment holes on the plot
 

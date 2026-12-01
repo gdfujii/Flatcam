@@ -19,6 +19,8 @@ class KeySensitiveListView(QtWidgets.QListView):
     """
 
     keyPressed = QtCore.pyqtSignal(int)
+    # An object double-clicked (or Enter pressed on it), with its index
+    objectOpened = QtCore.pyqtSignal(object)
 
     def keyPressEvent(self, event):
         super(KeySensitiveListView, self).keyPressEvent(event)
@@ -73,10 +75,13 @@ class ObjectCollection():
         self.model.itemChanged.connect(self.on_item_changed)
 
         self.click_modifier = None
+        self.object_opened = self.view.objectOpened
 
         ## GUI Events
         self.view.selectionModel().selectionChanged.connect(self.on_list_selection_change)
-        self.view.activated.connect(self.on_item_activated)
+        # Not "activated": whether Qt sends that on a double-click or a single
+        # click depends on the platform's style
+        self.view.doubleClicked.connect(self.on_item_activated)
         self.view.keyPressed.connect(self.on_key)
         self.view.clicked.connect(self.on_mouse_down)
 
@@ -94,6 +99,12 @@ class ObjectCollection():
             # Delete via the application to
             # ensure cleanup of the GUI
             self.get_active().app.on_delete()
+            return
+
+        if key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            index = self.view.currentIndex()
+            if index.isValid():
+                self.on_item_activated(index)
             return
 
         if key == QtCore.Qt.Key.Key_Space:
@@ -341,12 +352,22 @@ class ObjectCollection():
 
     def on_item_activated(self, index):
         """
-        Double-click or Enter on item.
+        Double-click or Enter on item: selects that object alone and emits
+        object_opened, to show its Selected tab.
 
         :param index: Index of the item in the list.
         :return: None
         """
-        self.object_list[index.row()].build_ui()
+        if not 0 <= index.row() < len(self.object_list):
+            return
+        selection = self.view.selectionModel()
+        if [i.row() for i in self.view.selectedIndexes()] != [index.row()]:
+            # Selecting builds its form on the Selected tab
+            selection.select(index, QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        else:
+            self.object_list[index.row()].build_ui()
+        selection.setCurrentIndex(index, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
+        self.object_opened.emit(index)
 
     def delete_all(self):
         FlatCAMApp.App.log.debug(str(inspect.stack()[1][3]) + "--> OC.delete_all()")

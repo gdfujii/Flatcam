@@ -571,7 +571,8 @@ class App(QtCore.QObject):
         self.ui.delete_btn.triggered.connect(self.on_delete)
         self.ui.shell_btn.triggered.connect(self.on_toggle_shell)
         # Object list
-        self.collection.view.activated.connect(self.on_row_activated)
+        # Double-click (or Enter) on an object: select it and show its Selected tab
+        self.collection.object_opened.connect(self.on_row_activated)
         # Options
         self.ui.options_combo.activated.connect(self.on_options_combo_change)
         self.options_form.units_radio.group_toggle_fn = self.on_toggle_units
@@ -1651,7 +1652,8 @@ class App(QtCore.QObject):
 
         self.plot_all()
 
-    def on_row_activated(self, index):
+    def on_row_activated(self, index=None):
+        """Shows the Selected tab, for the object double-clicked in the Project tab."""
         self.ui.notebook.setCurrentWidget(self.ui.selected_tab)
 
     def on_object_created(self, obj, plot):
@@ -1909,9 +1911,11 @@ class App(QtCore.QObject):
 
         try:
             filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Project",
-                                                         directory=self.get_last_folder())
+                                                                directory=self.get_last_folder(),
+                                                                filter=self.PROJECT_FILTER)
         except TypeError:
-            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Project")
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Project",
+                                                                filter=self.PROJECT_FILTER)
 
         # The Qt methods above will return a QString which can cause problems later.
         # So far json.dump() will fail to serialize it.
@@ -2076,21 +2080,23 @@ class App(QtCore.QObject):
 
         try:
             filename, _ = QtWidgets.QFileDialog.getSaveFileName(caption="Save Project As ...",
-                                                         directory=self.get_last_folder())
+                                                                directory=self.get_last_folder(),
+                                                                filter=self.PROJECT_FILTER)
         except TypeError:
-            filename, _ = QtWidgets.QFileDialog.getSaveFileName(caption="Save Project As ...")
+            filename, _ = QtWidgets.QFileDialog.getSaveFileName(caption="Save Project As ...",
+                                                                filter=self.PROJECT_FILTER)
 
         filename = str(filename)
+        if not filename:
+            self.inform.emit("Save cancelled.")
+            return
 
-        try:
-            f = open(filename, 'r')
-            f.close()
-            exists = True
-        except IOError:
-            exists = False
+        # The dialog asks before replacing the file it was given, but not
+        # one named with the extension added here
+        filename, added = self.project_file_name(filename)
 
         msg = "File exists. Overwrite?"
-        if exists:
+        if added and os.path.exists(filename):
             msgbox = QtWidgets.QMessageBox()
             msgbox.setInformativeText(msg)
             msgbox.setStandardButtons(QtWidgets.QMessageBox.StandardButton.Cancel | QtWidgets.QMessageBox.StandardButton.Ok)
@@ -2106,7 +2112,21 @@ class App(QtCore.QObject):
             self.project_filename = filename
             self.inform.emit("Project saved to: " + self.project_filename)
         else:
-            self.inform.emit("Project copy saved to: " + self.project_filename)
+            self.inform.emit("Project copy saved to: " + filename)
+
+    # Project files are saved as .fc
+    PROJECT_EXTENSION = ".fc"
+    PROJECT_FILTER = "FlatCAM Project (*.fc);;All Files (*)"
+
+    @classmethod
+    def project_file_name(cls, filename):
+        """
+        ``filename`` with the project extension (.fc) added if it has no
+        extension, and whether it was added.
+        """
+        if os.path.splitext(os.path.basename(filename))[1]:
+            return filename, False
+        return filename + cls.PROJECT_EXTENSION, True
 
     def export_svg(self, obj_name, filename, scale_factor=0.00):
         """
