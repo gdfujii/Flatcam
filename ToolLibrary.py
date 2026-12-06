@@ -612,9 +612,11 @@ class ToolLibrary(QtWidgets.QWidget):
             elif field == "spindle":
                 tool["spindle"] = int(text) if text else None
             else:
-                value = abs(float(text))
+                value = abs(float(text)) if text or field != "angle" else 0.0
                 if field in ("dia", "feed", "plunge") and value == 0:
                     raise ValueError("must be greater than zero.")
+                if field == "angle" and tool["type"] == DRILL and not 0 < value < 180:
+                    value = DRILL_POINT_ANGLE
                 tool[field] = value
         except ValueError as e:
             self.app.inform.emit("[warning] Invalid value for %s: %s" % (field, e))
@@ -638,8 +640,12 @@ class ToolLibrary(QtWidgets.QWidget):
 
     def on_add_tool(self):
         new_id = max([t["id"] for t in self.tools()], default=0) + 1
-        self.tools().append({"id": new_id, "name": "New tool %d" % new_id, "type": ENDMILL,
-                             "dia": 1.0, "angle": 0.0, "feed": 200.0, "plunge": 60.0,
+        # Same type as the selected tool, with that type's angle
+        rows = sorted({index.row() for index in self.table.selectedIndexes()})
+        kind = self._row_tool(rows[0])["type"] if rows else ENDMILL
+        angle = {DRILL: DRILL_POINT_ANGLE, VBIT: 30.0}.get(kind, 0.0)
+        self.tools().append({"id": new_id, "name": "New tool %d" % new_id, "type": kind,
+                             "dia": 1.0, "angle": angle, "feed": 200.0, "plunge": 60.0,
                              "spindle": None, "depthperpass": 0.5})
         self.refresh()
         self.table.editItem(self.table.item(self.table.rowCount() - 1, 0))

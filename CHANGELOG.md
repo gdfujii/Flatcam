@@ -39,7 +39,7 @@ automatically for inch projects.
 | Column | Meaning |
 |---|---|
 | Dia. | Cutter diameter. For a V-bit, the **tip** diameter. |
-| Angle | V-bit included angle; for a drill bit, its point angle (118° if not set). |
+| Angle | V-bit included angle; for a drill bit, its point angle, filled in as 118° when a drill bit is added (or made a drill bit) and put back to 118° if cleared or set to 0. **Add** makes a tool of the selected tool's type. |
 | Feed | Speed across the board (not used by drill bits). |
 | Plunge | Speed moving down into the material. Drill bits drill at this speed. |
 | Spindle | Spindle (motor) speed in RPM, written as `M03 S…`. Each job uses the speed of its cutter as set here when the G-code is generated, so a speed changed later is picked up by the next Generate. A cutter without one runs at the default speed (Spindle section, 10000 RPM) and a warning names it. |

@@ -69,6 +69,34 @@ class DrillPointTestCase(ToolTabTestCase):
         self.assertEqual(self.library.get_tool(4)["angle"], 118.0)
         self.assertNotIn(ToolLibrary.DRILL, self.library.NOT_FOR["angle"])
 
+    def added_tool(self):
+        return self.library.tools()[-1]
+
+    def test_added_drill_bit_gets_118(self):
+        # Added as an end mill, then made a drill bit
+        self.library.table.clearSelection()
+        self.library.on_add_tool()
+        row = self.library.table.rowCount() - 1
+        self.assertEqual(self.added_tool()["type"], ToolLibrary.ENDMILL)
+        combo = self.library.table.cellWidget(row, 1)
+        combo.setCurrentIndex(combo.findData(ToolLibrary.DRILL))
+        self.assertEqual(self.added_tool()["angle"], 118.0)
+
+        # Added with a drill bit selected: a drill bit straight away
+        self.library.table.selectRow(3)
+        self.library.on_add_tool()
+        self.assertEqual(self.added_tool()["type"], ToolLibrary.DRILL)
+        self.assertEqual(self.added_tool()["angle"], 118.0)
+        self.app.processEvents()
+        self.assertEqual(self.library.table.item(self.library.table.rowCount() - 1, 3).text(), "118.0")
+
+        # Angle cleared or 0: back to 118
+        for text in ("", "0"):
+            self.added_tool()["angle"] = 90.0
+            item = self.library.table.item(self.library.table.rowCount() - 1, 3)
+            item.setText(text)
+            self.assertEqual(self.added_tool()["angle"], 118.0, repr(text))
+
     def test_each_bit_drills_deeper_by_its_point(self):
         self.assertTrue(self.library.point_cb.isChecked())  # On by default
         job = self.drill_job()
