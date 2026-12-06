@@ -32,13 +32,13 @@ DEFAULT_TOOLS = [
      "feed": 200.0, "plunge": 60.0, "spindle": None, "depthperpass": 0.5},
     {"id": 3, "name": "End mill 2.0mm", "type": ENDMILL, "dia": 2.0, "angle": 0.0,
      "feed": 300.0, "plunge": 60.0, "spindle": None, "depthperpass": 0.6},
-    {"id": 4, "name": "Drill 0.6mm", "type": DRILL, "dia": 0.6, "angle": 0.0,
+    {"id": 4, "name": "Drill 0.6mm", "type": DRILL, "dia": 0.6, "angle": 118.0,
      "feed": 60.0, "plunge": 60.0, "spindle": None, "depthperpass": 0.0},
-    {"id": 5, "name": "Drill 0.8mm", "type": DRILL, "dia": 0.8, "angle": 0.0,
+    {"id": 5, "name": "Drill 0.8mm", "type": DRILL, "dia": 0.8, "angle": 118.0,
      "feed": 60.0, "plunge": 60.0, "spindle": None, "depthperpass": 0.0},
-    {"id": 6, "name": "Drill 1.0mm", "type": DRILL, "dia": 1.0, "angle": 0.0,
+    {"id": 6, "name": "Drill 1.0mm", "type": DRILL, "dia": 1.0, "angle": 118.0,
      "feed": 60.0, "plunge": 60.0, "spindle": None, "depthperpass": 0.0},
-    {"id": 7, "name": "Drill 1.2mm", "type": DRILL, "dia": 1.2, "angle": 0.0,
+    {"id": 7, "name": "Drill 1.2mm", "type": DRILL, "dia": 1.2, "angle": 118.0,
      "feed": 60.0, "plunge": 60.0, "spindle": None, "depthperpass": 0.0},
 ]
 
@@ -47,8 +47,11 @@ DEFAULT_TOOLS = [
 DEFAULT_OPERATIONS = {
     "isolation": {"tool": 1, "cutz": -0.1},
     "outline": {"tool": 3, "cutz": -1.8},
-    "drilling": {"enabled": True, "cutz": -1.8},
+    "drilling": {"enabled": True, "cutz": -1.8, "point": True},
 }
+
+# Point angle (degrees) of a drill bit with none set: the usual twist drill
+DRILL_POINT_ANGLE = 118.0
 
 # How every job ends: lift to z_end (mm above the work), then go to X0 Y0
 # if return_to_origin. Also, how new Geometry objects start out: with their
@@ -95,6 +98,21 @@ def cut_width(tool, cutz):
     return tool["dia"]
 
 
+def drill_point_angle(tool):
+    """A drill bit's point angle (degrees): its Angle, or 118 if it has none."""
+    angle = tool.get("angle") or 0.0
+    return angle if 0.0 < angle < 180.0 else DRILL_POINT_ANGLE
+
+
+def drill_point_length(dia, angle):
+    """
+    Length of a drill bit's point, from the tip (chisel point) to where it
+    reaches its full diameter ``dia`` (the shoulder), for a point angle of
+    ``angle`` degrees: (dia / 2) / tan(angle / 2). About 0.3 x dia at 118.
+    """
+    return 0.5 * dia / math.tan(math.radians(angle) / 2)
+
+
 class DistanceEntry(QtWidgets.QLineEdit):
     """
     Typed entry for a distance in mm, greater than zero. Either sign may be
@@ -135,7 +153,7 @@ class ToolLibrary(QtWidgets.QWidget):
                "Plunge\n(mm/min)", "Spindle\n(RPM)", "Depth/pass\n(mm)"]
     FIELDS = ["name", "type", "dia", "angle", "feed", "plunge", "spindle", "depthperpass"]
     # Fields that don't apply to some types of tool
-    NOT_FOR = {"angle": (ENDMILL, DRILL), "feed": (DRILL,), "depthperpass": (DRILL,)}
+    NOT_FOR = {"angle": (ENDMILL,), "feed": (DRILL,), "depthperpass": (DRILL,)}
 
     def __init__(self, app, parent=None):
         super().__init__(parent)
@@ -149,8 +167,11 @@ class ToolLibrary(QtWidgets.QWidget):
         layout.addWidget(QtWidgets.QLabel("<b>Cutting Tools</b>"))
         hint = QtWidgets.QLabel(
             "Tools available for milling the board. For a V-bit, Dia. is the "
-            "tip diameter; the cut gets wider with depth. Feed is the speed "
-            "across the board, Plunge the speed down into it.")
+            "tip diameter and Angle its tip angle; the cut gets wider with depth. "
+            "For a drill bit, Angle is its point angle (118 if not set). Feed is "
+            "the speed across the board, Plunge the speed down into it. Spindle "
+            "is the motor speed for the tool; without one, the default speed "
+            "below is used, with a warning.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -210,6 +231,16 @@ class ToolLibrary(QtWidgets.QWidget):
         grid.addWidget(QtWidgets.QLabel("Drilling:"), 4, 0)
         grid.addWidget(self.drilling_cb, 4, 1)
         grid.addWidget(self.drilling_cutz, 4, 2)
+        self.point_cb = QtWidgets.QCheckBox("Add drill point length to depth")
+        self.point_cb.setToolTip(
+            "A drill bit's point is cone-shaped: it reaches its full diameter\n"
+            "only some way above the tip, at the shoulder. Ticked, each hole is\n"
+            "drilled deeper by the bit's point length, (dia / 2) / tan(angle / 2),\n"
+            "about 0.3 x the diameter at 118 degrees, so the hole is its full\n"
+            "size all the way through the board. The angle is the bit's Angle\n"
+            "in the table above (118 if not set). With \"Drill bits above\"\n"
+            "unticked, a 118 degree point the size of each hole is allowed for.")
+        grid.addWidget(self.point_cb, 5, 1, 1, 2)
 
         note = QtWidgets.QLabel(
             "These replace the tool settings of Gerber and Excellon objects. "
@@ -285,6 +316,7 @@ class ToolLibrary(QtWidgets.QWidget):
         self.isolation_combo.activated.connect(self.on_operations_changed)
         self.outline_combo.activated.connect(self.on_operations_changed)
         self.drilling_cb.toggled.connect(self.on_operations_changed)
+        self.point_cb.toggled.connect(self.on_operations_changed)
         for entry in (self.isolation_cutz, self.outline_cutz, self.drilling_cutz, self.end_height,
                       self.segment_length_entry):
             # Only when done typing, so a half-typed number is never used
@@ -310,7 +342,26 @@ class ToolLibrary(QtWidgets.QWidget):
     ####################
 
     def tools(self):
-        return self.app.defaults["cutting_tools"]
+        tools = self.app.defaults["cutting_tools"]
+        for tool in tools:
+            # Drill bits saved before their Angle was used: the usual point
+            if tool["type"] == DRILL and not tool.get("angle"):
+                tool["angle"] = DRILL_POINT_ANGLE
+        return tools
+
+    def point_compensation(self):
+        """Whether holes are drilled deeper by the bit's point length. On if never set."""
+        return self.operations()["drilling"].setdefault("point", DEFAULT_OPERATIONS["drilling"]["point"])
+
+    def tool_for(self, tool_id=None, name=None):
+        """
+        The tool in the table with id ``tool_id``, or else (for objects made
+        before tools were remembered by id) the milling tool called ``name``.
+        """
+        tool = self.get_tool(tool_id) if tool_id is not None else None
+        if tool is None and name:
+            tool = next((t for t in self.tools() if t["name"] == name and t["type"] != DRILL), None)
+        return tool
 
     def operations(self):
         return self.app.defaults["cutting_operations"]
@@ -332,6 +383,19 @@ class ToolLibrary(QtWidgets.QWidget):
     def spindle_speed(self):
         """Spindle speed (RPM) for tools without one. Settings saved before there was one get the default."""
         return self.job_end().setdefault("spindle", DEFAULT_JOB_END["spindle"])
+
+    def no_speed_warning(self, names):
+        """
+        The warning for tools ``names`` that have no spindle speed and so
+        run at the default speed, or None if there are none.
+        """
+        if not names:
+            return None
+        many = len(names) > 1
+        return ("[warning] No spindle speed set for %s: %s at the default %d RPM. Set %s "
+                "Spindle (RPM) in the Tool tab." % (", ".join(names), "they run" if many else "it runs",
+                                                    int(self.spindle_speed()),
+                                                    "their" if many else "its"))
 
     def spindle_dwell(self):
         """Seconds to wait after starting the spindle."""
@@ -392,6 +456,7 @@ class ToolLibrary(QtWidgets.QWidget):
         cutz = op["cutz"]
         depthperpass = tool["depthperpass"]
         return {
+            "id": tool["id"],
             "name": tool["name"],
             "dia": from_mm(cut_width(tool, cutz), units),
             "cutz": from_mm(cutz, units),
@@ -420,17 +485,25 @@ class ToolLibrary(QtWidgets.QWidget):
     def drilling_settings(self, units):
         """
         Drilling settings in ``units``, or None to use the object's own
-        settings. Keys: cutz, and bits: a list (by diameter) of dicts with
-        id, name, dia, feedrate (the bit's plunge rate) and spindlespeed.
+        settings. Keys: cutz, point (whether the point length is added), and
+        bits: a list (by diameter) of dicts with id, name, dia, feedrate (the
+        bit's plunge rate), spindlespeed (None if not set), angle (its point
+        angle) and point (how much deeper to drill for its point: 0 if not
+        added).
         """
         op = self.operations()["drilling"]
         bits = self.drill_bits()
         if not op["enabled"] or not bits:
             return None
+        point = self.point_compensation()
         return {
             "cutz": from_mm(op["cutz"], units),
+            "point": point,
             "bits": [{"id": b["id"], "name": b["name"], "dia": from_mm(b["dia"], units),
-                      "feedrate": from_mm(plunge_rate(b), units), "spindlespeed": b["spindle"]}
+                      "feedrate": from_mm(plunge_rate(b), units), "spindlespeed": b["spindle"],
+                      "angle": drill_point_angle(b),
+                      "point": from_mm(drill_point_length(b["dia"], drill_point_angle(b)), units)
+                      if point else 0.0}
                      for b in bits],
         }
 
@@ -505,6 +578,7 @@ class ToolLibrary(QtWidgets.QWidget):
         self.isolation_cutz.setValue(ops["isolation"]["cutz"])
         self.outline_cutz.setValue(ops["outline"]["cutz"])
         self.drilling_cb.setChecked(ops["drilling"]["enabled"])
+        self.point_cb.setChecked(self.point_compensation())
         self.drilling_cutz.setValue(ops["drilling"]["cutz"])
         self.end_height.setValue(self.job_end()["z_end"])
         self.show_job_end()
@@ -556,6 +630,8 @@ class ToolLibrary(QtWidgets.QWidget):
                 tool["type"] = combo.currentData()
                 if tool["type"] == VBIT and not tool["angle"]:
                     tool["angle"] = 30.0
+                elif tool["type"] == DRILL and not 0 < (tool["angle"] or 0) < 180:
+                    tool["angle"] = DRILL_POINT_ANGLE
                 break
         QtCore.QTimer.singleShot(0, self.refresh)
         self.changed.emit()
@@ -586,6 +662,7 @@ class ToolLibrary(QtWidgets.QWidget):
         ops["isolation"]["tool"] = self.isolation_combo.currentData()
         ops["outline"]["tool"] = self.outline_combo.currentData()
         ops["drilling"]["enabled"] = self.drilling_cb.isChecked()
+        ops["drilling"]["point"] = self.point_cb.isChecked()
         for name, entry in (("isolation", self.isolation_cutz), ("outline", self.outline_cutz),
                             ("drilling", self.drilling_cutz)):
             try:

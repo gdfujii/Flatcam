@@ -401,6 +401,10 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
             ys += list(v[:, 1])
         return tuple(round(float(v), 3) for v in (min(xs), min(ys), max(xs), max(ys)))
 
+    def mirror_message(self):
+        """The last message saying how the bottom copper was mirrored."""
+        return [m for m in self.messages if m.startswith("Bottom copper ")][-1]
+
     def isolation_job(self, gerber):
         gerber.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
         geo = self.fc.collection.get_by_name(gerber.options["name"] + "_iso")
@@ -443,7 +447,7 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         xmin, ymin, xmax, ymax = self.cut_bounds(top_job)
         for a, b in zip(self.cut_bounds(bottom_job), (2 * m - xmax, ymin, 2 * m - xmin, ymax)):
             self.assertAlmostEqual(a, b, places=4)
-        self.assertEqual(self.messages[-1],
+        self.assertEqual(self.mirror_message(),
                          "Bottom copper simple1.gbr_iso mirrored about the vertical line "
                          "X = %.4f (flip left to right), halfway between alignment holes 1 "
                          "(0.0000, 0.0000) and 2 (%.4f, 0.0000), which are in line. Turn "
@@ -483,7 +487,7 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         self.assertEqual(job.job_info["mirror"], ("X", (0.0, 0.0)))
         self.assertIn("mirrored about the horizontal line Y = 0.0000 (flip top to bottom), "
                       "through alignment hole 1 (0.0000, 0.0000), horizontal because hole 2",
-                      self.messages[-1])
+                      self.mirror_message())
 
     def test_bottom_job_with_axis_set_by_hand(self):
         bottom = self.tool.open_bottom('tests/gerber_files/simple1.gbr')
@@ -493,7 +497,7 @@ class DoubleSidedWorkflowTestCase(unittest.TestCase):
         self.tool.point.setText("(0, 1)")
         geo, job = self.isolation_job(bottom)
         self.assertEqual(job.job_info["mirror"], ("X", (0.0, 1.0)))
-        self.assertEqual(self.messages[-1],
+        self.assertEqual(self.mirror_message(),
                          "Bottom copper simple1.gbr_iso mirrored about the horizontal line "
                          "Y = 1.0000 (flip top to bottom), as set in the Double-Sided PCB Tool "
                          "(Mirror Axis X, through its Point). The plot shows the job as seen "
@@ -645,6 +649,8 @@ class DeeperIndexHolesTestCase(unittest.TestCase):
         self.holes = [(d["point"].x, d["point"].y) for d in self.drills.drills]
         self.tool = self.fc.dblsidedtool
         self.tool.run()
+        # These are about the index holes' own depth: without the drill point
+        self.fc.tool_library.point_cb.setChecked(False)
 
     def drill_job(self):
         self.fc.collection.set_all_inactive()

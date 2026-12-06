@@ -3230,8 +3230,10 @@ class CNCjob(Geometry):
         :param toolchangez: Height at which to perform the tool change.
         :type toolchangez: float
         :param tool_params: Optional per-tool settings, {tool name: {"name": str,
-            "feedrate": float, "spindlespeed": int or None}}, overriding
-            self.feedrate and self.spindlespeed for that tool.
+            "feedrate": float, "spindlespeed": int or None, "point": float}},
+            overriding self.feedrate and self.spindlespeed for that tool;
+            "point" (if given) drills its holes that much deeper, for the
+            length of the bit's point.
         :type tool_params: dict
         :param hole_depths: Optional depths for particular holes, {(x, y)
             rounded to 4 decimals: z}, instead of self.z_cut. Holes deeper than
@@ -3296,7 +3298,9 @@ class CNCjob(Geometry):
             # Only if tool has points.
             if tool in points:
                 params = (tool_params or {}).get(tool, {})
-                spindlespeed = params.get("spindlespeed") or self.spindlespeed
+                # The bit's own speed; a bit without one gets the default
+                # speed (see spindle_gcode()), not another bit's
+                spindlespeed = params["spindlespeed"] if "spindlespeed" in params else self.spindlespeed
                 gcode = ""
 
                 # Tool change sequence (optional)
@@ -3307,15 +3311,20 @@ class CNCjob(Geometry):
                 if params.get("feedrate") is not None:
                     gcode += "F%.2f\n" % params["feedrate"]
 
+                # Deeper by the length of the bit's point, so the hole is its
+                # full size all the way down
+                extra = params.get("point") or 0.0
+                tool_down = "G01 Z%.4f\n" % (self.z_cut - extra) if extra else down
+
                 # Drillling!
                 for point in points[tool]:
                     x, y = point.coords.xy
                     gcode += t % (x[0], y[0])
                     depth = hole_depths.get((round(x[0], 4), round(y[0], 4)))
                     if depth is None:
-                        gcode += down + up
+                        gcode += tool_down + up
                     else:
-                        gcode += self.drill_hole_gcode(depth, exobj.tools[tool]["C"])
+                        gcode += self.drill_hole_gcode(depth - extra, exobj.tools[tool]["C"])
 
                 sections.append({"tool": tool, "name": params.get("name"),
                                  "dia": exobj.tools[tool]["C"], "gcode": gcode})

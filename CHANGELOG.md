@@ -39,10 +39,10 @@ automatically for inch projects.
 | Column | Meaning |
 |---|---|
 | Dia. | Cutter diameter. For a V-bit, the **tip** diameter. |
-| Angle | V-bit included angle (V-bits only). |
+| Angle | V-bit included angle; for a drill bit, its point angle (118° if not set). |
 | Feed | Speed across the board (not used by drill bits). |
 | Plunge | Speed moving down into the material. Drill bits drill at this speed. |
-| Spindle | Spindle speed in RPM, written as `M03 S…`. **Set it.** A bare `M03` can leave a GRBL spindle stopped. |
+| Spindle | Spindle (motor) speed in RPM, written as `M03 S…`. Each job uses the speed of its cutter as set here when the G-code is generated, so a speed changed later is picked up by the next Generate. A cutter without one runs at the default speed (Spindle section, 10000 RPM) and a warning names it. |
 | Depth/pass | Maximum depth per pass for cuts deeper than this (board outline). |
 
 **Operations** section:
@@ -54,7 +54,16 @@ automatically for inch projects.
 - **Drilling:** when "Drill bits above" is ticked, each hole is drilled
   with the closest drill bit in the list, changing bits as needed. Hole
   sizes with no bit within 0.1 mm show in red on the Excellon object and
-  produce a warning.
+  produce a warning. Each bit runs at its own Spindle speed.
+- **Add drill point length to depth** (default on): a drill bit is only its
+  full diameter above its cone-shaped point, at the shoulder. Each hole is
+  drilled deeper by the bit's point length, (dia ÷ 2) ÷ tan(angle ÷ 2),
+  about 0.3 × the diameter for a 118° point, so large holes are full size
+  all the way through the board: 1/8 in (3.175 mm) bit drills 0.95 mm
+  deeper, a 0.8 mm bit 0.24 mm. With "Drill bits above" unticked, a 118°
+  point the size of each hole is allowed for. The index holes of the
+  Double-Sided PCB Tool get it too. The drill G-code header gives each
+  bit's depth.
 - Choosing **"(object settings)"** for an operation goes back to the old
   behaviour, where the tool is set on each Gerber or Excellon object.
 
@@ -67,6 +76,11 @@ automatically for inch projects.
   every job, top, bottom and drilling, ends at X0 Y0, the alignment pin the
   board is turned over on. Your setting comes back for one-sided boards.
 
+**Spindle** section:
+
+- **Speed if the tool has none** (default 10000 RPM), used with a warning,
+  and **Then wait** (default 1 s, `G4 P1`) after each spindle start.
+
 **Auto-leveling** section:
 
 - **Split cuts longer than** (default on, 2 mm): how new isolation,
@@ -76,9 +90,10 @@ automatically for inch projects.
 Depths and heights are typed in and take effect when you press Enter or
 leave the field. Either `0.06` or `-0.06` means 0.06 mm below the copper.
 
-**Objects you already created keep the settings they were made with.**
-After changing the Tool tab, delete and regenerate the isolation geometry,
-cutout and CNC jobs.
+**Objects you already created keep the settings they were made with**,
+except the spindle speed, which is read from the Tool tab when the CNC job
+is generated. After changing other Tool tab settings, delete and
+regenerate the isolation geometry, cutout and CNC jobs.
 
 ### New: G-code changes
 

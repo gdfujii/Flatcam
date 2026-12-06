@@ -346,6 +346,8 @@ def apply_tool_settings(geo_obj, tool):
     """
     geo_obj.options["cnctooldia"] = tool["dia"]
     geo_obj.options["toolname"] = tool["name"]
+    # So its spindle speed is read from the Tool tab when the G-code is made
+    geo_obj.options["tool_id"] = tool.get("id")
     for option in ("cutz", "feedrate", "feedrate_z", "spindlespeed", "multidepth", "depthperpass"):
         geo_obj.options[option] = tool[option]
 
@@ -992,7 +994,8 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
         else:
             self.ui.tool_library_label.setText(
                 "Drilling with the drill bits from the Tool tab, which set\n"
-                "Cut Z (%.4f), feed rate and spindle speed." % drilling["cutz"])
+                "Cut Z (%.4f%s), feed rate and spindle speed."
+                % (drilling["cutz"], ", plus each bit's point length" if drilling["point"] else ""))
             self.ui.tool_library_label.setVisible(True)
 
     def set_ui(self, ui):
@@ -1156,6 +1159,15 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
             toolchange = True
             if warnings:
                 self.app.inform.emit("[warning] No drill bit close in size for: " + "; ".join(warnings))
+            no_speed = [b["name"] for b in bits if b["spindlespeed"] is None]
+        else:
+            no_speed = [] if self.options["spindlespeed"] is not None else [self.options["name"]]
+            if self.app.tool_library.point_compensation():
+                # Not drilling with the Tool tab's bits: deeper by the point
+                # of a usual (118 degree) bit the size of each hole
+                tool_params = {t: {"point": ToolLibrary.drill_point_length(
+                    self.tools[t]["C"], ToolLibrary.DRILL_POINT_ANGLE)} for t in tools}
+        speed_warning = self.app.tool_library.no_speed_warning(no_speed)
 
         # Index holes of the Double-Sided PCB Tool drilled deeper, if asked
         hole_depths = None
@@ -1185,7 +1197,8 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                 first = tool_params[tools[0]]
                 job_obj.z_cut = drilling["cutz"]
                 job_obj.feedrate = first["feedrate"]
-                job_obj.spindlespeed = first["spindlespeed"] or self.options["spindlespeed"]
+                # Each bit's own speed, from the Tool tab (the default if it has none)
+                job_obj.spindlespeed = first["spindlespeed"]
             # There could be more than one drill size...
             # job_obj.tooldia =   # TODO: duplicate variable!
             # job_obj.options["tooldia"] =
@@ -1196,8 +1209,9 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                 "tools": [{"tool": t, "dia": source.tools[t]["C"], "holes": holes[t],
                            "name": (tool_params or {}).get(t, {}).get("name", ""),
                            "feedrate": (tool_params or {}).get(t, {}).get("feedrate", job_obj.feedrate),
-                           "spindlespeed": (tool_params or {}).get(t, {}).get("spindlespeed")
-                           or job_obj.spindlespeed}
+                           "spindlespeed": (tool_params or {}).get(t, {}).get("spindlespeed",
+                                                                            job_obj.spindlespeed),
+                           "point": (tool_params or {}).get(t, {}).get("point") or 0.0}
                           for t in sorted(tools, key=lambda t: source.tools[t]["C"]) if holes[t]]}
             if hole_depths:
                 job_obj.job_info["index"] = {"holes": len(hole_depths),
@@ -1221,6 +1235,8 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
         # To be run in separate thread
         def job_thread(app_obj):
             app_obj.new_object("cncjob", job_name, job_init)
+            if speed_warning:
+                app_obj.inform.emit(speed_warning)  # Last, so it stays in the status bar
             app_obj.progress.emit(100)
 
         # Create promise for the new name.
@@ -1435,12 +1451,17 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
                              % (tool["tool"], name, length(tool["dia"]), tool["holes"]))
                 lines.append("  Feedrate_Z: %.4g %s, Spindle Speed: %s"
                              % (tool["feedrate"], rate, self._rpm(tool["spindlespeed"])))
+                if tool.get("point"):
+                    lines.append("  Depth: Z %s (Z_Cut %s plus the drill point, %s)"
+                                 % (length(self.z_cut - tool["point"]), length(self.z_cut),
+                                    length(tool["point"])))
             if info["toolchangez"] is not None:
                 lines.append("Tool change Z: %s" % length(info["toolchangez"]))
             if info.get("index"):
-                lines.append("Index holes: %d, to Z %s, pecked if deeper than %g x the drill"
+                lines.append("Index holes: %d, to Z %s%s, pecked if deeper than %g x the drill"
                              % (info["index"]["holes"], length(info["index"]["depth"]),
-                                CNCjob.PECK_RATIO))
+                                " plus the drill point" if any(t.get("point") for t in info["tools"])
+                                else "", CNCjob.PECK_RATIO))
         else:
             if info.get("tool"):
                 lines.append("TOOL: %s" % info["tool"])
@@ -2119,9 +2140,20 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
         #     else:
         #         spindlespeed = None
 
+        speed_warning = None
         if spindlespeed is None:
-            # int or None.
-            spindlespeed = self.options['spindlespeed']
+            # The cutter's speed in the Tool tab now, if it was cut with one
+            # from there, else the object's own; the default if neither
+            library = self.app.tool_library
+            tool = library.tool_for(self.options.get("tool_id"), self.options.get("toolname"))
+            if tool is not None:
+                spindlespeed = tool["spindle"]
+                missing = tool["name"]
+            else:
+                spindlespeed = self.options['spindlespeed']
+                missing = self.options["toolname"] or self.options["name"]
+            if spindlespeed is None:
+                speed_warning = library.no_speed_warning([missing])
 
         # The bottom copper is shown as seen from the top: its G-code is
         # mirrored now, as the Double-Sided PCB Tool says
@@ -2191,6 +2223,8 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
                     if mirror is not None:
                         # Last, so it stays in the status bar
                         app_obj.inform.emit(mirror[2])
+                    if speed_warning:
+                        app_obj.inform.emit(speed_warning)
                     app_obj.progress.emit(100)
 
             # Create a promise with the name
@@ -2202,6 +2236,8 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
             self.app.new_object("cncjob", outname, job_init)
             if mirror is not None:
                 self.app.inform.emit(mirror[2])
+            if speed_warning:
+                self.app.inform.emit(speed_warning)
 
     def on_plot_cb_click(self, *args):  # TODO: args not needed
         if self.muted_ui:
