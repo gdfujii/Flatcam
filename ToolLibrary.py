@@ -55,8 +55,12 @@ DEFAULT_OPERATIONS = {
 # cutting moves split (if split) into pieces no longer than segment_length
 # (mm), so a controller's height map (auto-leveling) corrects Z all along
 # them, not just at their ends. Each object can change this.
+# Every spindle start also gets a speed: the tool's, or spindle (RPM) when
+# the tool has none, as GRBL leaves the spindle stopped by M03 without one.
+# Then the job waits spindle_dwell seconds for it to reach speed.
 DEFAULT_JOB_END = {"z_end": 15.0, "return_to_origin": True,
-                   "split": True, "segment_length": 2.0}
+                   "split": True, "segment_length": 2.0,
+                   "spindle": 10000, "spindle_dwell": 1.0}
 
 # A hole and its drill bit may differ by this much (mm) without a warning.
 DRILL_TOLERANCE = 0.1
@@ -227,6 +231,32 @@ class ToolLibrary(QtWidgets.QWidget):
         end_grid.addWidget(end_label, 0, 0)
         end_grid.addWidget(self.end_height, 0, 1)
         end_grid.addWidget(self.return_cb, 1, 0, 1, 2)
+
+        ## Spindle
+        layout.addWidget(QtWidgets.QLabel("<b>Spindle</b>"))
+        spindle_grid = QtWidgets.QGridLayout()
+        layout.addLayout(spindle_grid)
+        spindle_label = QtWidgets.QLabel("Speed if the tool has none (RPM):")
+        spindle_label.setToolTip("Every spindle start (M03) is given a speed (S): the tool's\n"
+                                 "Spindle speed, or this one if it has none. GRBL controllers\n"
+                                 "leave the spindle stopped when M03 has no speed.")
+        self.spindle_entry = QtWidgets.QSpinBox()
+        self.spindle_entry.setRange(1, 100000)
+        self.spindle_entry.setSingleStep(500)
+        self.spindle_entry.setMaximumWidth(80)
+        dwell_label = QtWidgets.QLabel("Then wait (s):")
+        dwell_label.setToolTip("Pause after starting the spindle (G4), so it reaches speed\n"
+                               "before the first cut. 0: no pause.")
+        self.dwell_entry = QtWidgets.QDoubleSpinBox()
+        self.dwell_entry.setRange(0.0, 60.0)
+        self.dwell_entry.setDecimals(1)
+        self.dwell_entry.setSingleStep(0.5)
+        self.dwell_entry.setMaximumWidth(80)
+        spindle_grid.addWidget(spindle_label, 0, 0)
+        spindle_grid.addWidget(self.spindle_entry, 0, 1)
+        spindle_grid.addWidget(dwell_label, 1, 0)
+        spindle_grid.addWidget(self.dwell_entry, 1, 1)
+        spindle_grid.setColumnStretch(2, 1)
         end_grid.setColumnStretch(2, 1)
 
         ## Auto-leveling
@@ -260,6 +290,8 @@ class ToolLibrary(QtWidgets.QWidget):
             # Only when done typing, so a half-typed number is never used
             entry.editingFinished.connect(self.on_operations_changed)
         self.return_cb.toggled.connect(self.on_operations_changed)
+        self.spindle_entry.editingFinished.connect(self.on_operations_changed)
+        self.dwell_entry.editingFinished.connect(self.on_operations_changed)
         self.split_cb.toggled.connect(self.on_operations_changed)
 
         for tool in self.tools():
@@ -293,7 +325,17 @@ class ToolLibrary(QtWidgets.QWidget):
         """
         end = self.job_end()
         return {"z_end": from_mm(end["z_end"], units),
-                "return_to_origin": end["return_to_origin"] or self.double_sided()}
+                "return_to_origin": end["return_to_origin"] or self.double_sided(),
+                "spindle": self.spindle_speed(),
+                "spindle_dwell": self.spindle_dwell()}
+
+    def spindle_speed(self):
+        """Spindle speed (RPM) for tools without one. Settings saved before there was one get the default."""
+        return self.job_end().setdefault("spindle", DEFAULT_JOB_END["spindle"])
+
+    def spindle_dwell(self):
+        """Seconds to wait after starting the spindle."""
+        return self.job_end().setdefault("spindle_dwell", DEFAULT_JOB_END["spindle_dwell"])
 
     def double_sided(self):
         """
@@ -466,6 +508,8 @@ class ToolLibrary(QtWidgets.QWidget):
         self.drilling_cutz.setValue(ops["drilling"]["cutz"])
         self.end_height.setValue(self.job_end()["z_end"])
         self.show_job_end()
+        self.spindle_entry.setValue(int(self.spindle_speed()))
+        self.dwell_entry.setValue(float(self.spindle_dwell()))
         self.split_cb.setChecked(self.split())
         self.segment_length_entry.setValue(self.segment_length())
         self.segment_length_entry.setEnabled(self.split())
@@ -556,6 +600,8 @@ class ToolLibrary(QtWidgets.QWidget):
                                  % self.end_height.text())
         if self.return_cb.isEnabled():  # Greyed out (double-sided): not the user's choice
             self.job_end()["return_to_origin"] = self.return_cb.isChecked()
+        self.job_end()["spindle"] = self.spindle_entry.value()
+        self.job_end()["spindle_dwell"] = self.dwell_entry.value()
         self.job_end()["split"] = self.split_cb.isChecked()
         try:
             self.job_end()["segment_length"] = self.segment_length_entry.value()

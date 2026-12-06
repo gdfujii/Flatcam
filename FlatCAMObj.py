@@ -375,6 +375,8 @@ def set_job_end(job_obj, end):
     """
     job_obj.z_end = end["z_end"]
     job_obj.return_to_origin = end["return_to_origin"]
+    job_obj.default_spindlespeed = end.get("spindle")
+    job_obj.spindle_dwell = end.get("spindle_dwell") or 0.0
 
 
 class FlatCAMGerber(FlatCAMObj, Gerber):
@@ -1129,6 +1131,11 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
 
         job_name = self.options["name"] + "_cnc"
 
+        # On a double-sided board: the origin at alignment hole 1 first
+        dblsided = getattr(self.app, "dblsidedtool", None)
+        if dblsided is not None:
+            dblsided.prepare_job(self)
+
         source = self
         toolchange = self.options["toolchange"]
         tool_params = None
@@ -1152,7 +1159,6 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
 
         # Index holes of the Double-Sided PCB Tool drilled deeper, if asked
         hole_depths = None
-        dblsided = getattr(self.app, "dblsidedtool", None)
         if dblsided is not None:
             hole_depths = dblsided.index_hole_depths(source.drills)
         if hole_depths:
@@ -1474,9 +1480,12 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             lines.append("Spindle Speed: %s" % self._rpm(self.spindlespeed))
         return ["(%s)" % gcode_comment_text(l) if l else "" for l in lines]
 
-    @staticmethod
-    def _rpm(speed):
-        return "not set" if speed is None else "%d RPM" % int(speed)
+    def _rpm(self, speed):
+        """A spindle speed for the header: the tool's, or the default one used instead."""
+        if speed is not None:
+            return "%d RPM" % int(speed)
+        default = getattr(self, "default_spindlespeed", None)
+        return "not set" if default is None else "%d RPM (default)" % int(default)
 
     @staticmethod
     def part_label(section):
@@ -1501,7 +1510,8 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         log.debug("dwell_generator()...")
 
         m3m4re = re.compile(r'^\s*[mM]0[34]')
-        g4re = re.compile(r'^\s*[gG]4\s+([\d\.\+\-e]+)')
+        # A G4 already there ("G4 P1", "G04 P1" or the old "G4 1") is replaced
+        g4re = re.compile(r'^\s*[gG]0?4(?![\d.])')
         bufline = None
 
         for line in lines:
@@ -2115,7 +2125,12 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
 
         # The bottom copper is shown as seen from the top: its G-code is
         # mirrored now, as the Double-Sided PCB Tool says
+        # On a double-sided board: the origin at alignment hole 1 first, and
+        # geometry made from the bottom copper marked as the bottom
         mirror = None
+        dblsided = getattr(self.app, "dblsidedtool", None)
+        if dblsided is not None:
+            dblsided.prepare_job(self)
         if self.options.get("side") == "bottom":
             mirror = self.app.dblsidedtool.bottom_mirror(self.options["name"])
             if mirror is None:

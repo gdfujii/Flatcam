@@ -2250,6 +2250,8 @@ class App(QtCore.QObject):
                 app_obj.inform.emit("[error] No geometry found in file: " + filename)
                 self.collection.set_active(gerber_obj.options["name"])
                 self.collection.delete_active()
+            else:
+                self.move_opened(gerber_obj)
 
             # Further parsing
             self.progress.emit(70)  # TODO: Note the mixture of self and app_obj used here
@@ -2274,6 +2276,16 @@ class App(QtCore.QObject):
 
             # GUI feedback
             self.inform.emit("Opened: " + filename)
+
+    def move_opened(self, obj):
+        """
+        Moves a Gerber or Excellon object just opened from a file like the
+        rest of the project, if its origin was moved to an alignment hole by
+        the Double-Sided PCB Tool. Thread-safe.
+        """
+        tool = getattr(self, "dblsidedtool", None)
+        if tool is not None:
+            tool.move_opened(obj)
 
     def open_excellon(self, filename, outname=None):
         """
@@ -2322,6 +2334,8 @@ class App(QtCore.QObject):
                 app_obj.inform.emit("[error] No geometry found in file: " + filename)
                 self.collection.set_active(excellon_obj.options["name"])
                 self.collection.delete_active()
+            else:
+                self.move_opened(excellon_obj)
             #self.progress.emit(70)
 
         with self.proc_container.new("Opening Excellon."):
@@ -2458,6 +2472,7 @@ class App(QtCore.QObject):
             self.inform.emit("[error] Failed to parse project file: %s" % filename)
             f.close()
             return
+        f.close()
 
         self.file_opened.emit("project", filename)
 
@@ -2480,6 +2495,9 @@ class App(QtCore.QObject):
             self.new_object(obj['kind'], obj['options']['name'], obj_init, active=False, fit=False, plot=False)
 
         self.plot_all()
+        # The Double-Sided PCB Tool's alignment holes, saved with the project
+        if getattr(self, "dblsidedtool", None) is not None:
+            self.dblsidedtool.restore_from_project()
         self.inform.emit("Project loaded from: " + filename)
         App.log.debug("Project loaded")
 

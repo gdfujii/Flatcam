@@ -3180,6 +3180,11 @@ class CNCjob(Geometry):
         self.z_end = None
         self.return_to_origin = True
 
+        # Spindle speed (RPM) for spindle starts without one, and seconds to
+        # wait after starting the spindle (0: no wait)
+        self.default_spindlespeed = None
+        self.spindle_dwell = 0.0
+
         # Longest cutting move (None: as long as the path). Shorter moves let
         # a controller's height map correct Z all along the cut.
         self.segment_length = None
@@ -3195,7 +3200,8 @@ class CNCjob(Geometry):
         self.ser_attrs += ['kind', 'z_cut', 'z_move', 'feedrate', 'tooldia',
                            'gcode', 'input_geometry_bounds', 'gcode_parsed',
                            'steps_per_circ', 'zdownrate', 'spindlespeed', 'z_end',
-                           'return_to_origin', 'segment_length', 'gcode_parts']
+                           'return_to_origin', 'segment_length', 'gcode_parts',
+                           'default_spindlespeed', 'spindle_dwell']
 
     def convert_units(self, units):
         factor = Geometry.convert_units(self, units)
@@ -3355,12 +3361,22 @@ class CNCjob(Geometry):
         return "%s\n%s\n%s\n\nG01 F%.2f\n\n" % (self.unitcode[self.units.upper()], self.absolutecode,
                                                self.feedminutecode, self.feedrate)
 
-    @staticmethod
-    def spindle_gcode(spindlespeed):
-        """G-code to start the spindle, at ``spindlespeed`` RPM if given."""
-        if spindlespeed is not None:
-            return "M03 S%d\n" % int(spindlespeed)
-        return "M03\n"
+    def spindle_speed(self, spindlespeed):
+        """``spindlespeed``, or the default speed if it is None (None if there is neither)."""
+        return spindlespeed if spindlespeed is not None else self.default_spindlespeed
+
+    def spindle_gcode(self, spindlespeed):
+        """
+        G-code to start the spindle at ``spindlespeed`` RPM, or at the
+        default speed if None (GRBL leaves the spindle stopped when M03
+        has no S), then wait self.spindle_dwell seconds for it to reach
+        speed.
+        """
+        speed = self.spindle_speed(spindlespeed)
+        gcode = "M03 S%d\n" % int(speed) if speed is not None else "M03\n"
+        if self.spindle_dwell:
+            gcode += "G4 P%g\n" % self.spindle_dwell
+        return gcode
 
     def toolchange_gcode(self, number, dia, toolchangez, spindlespeed, name=None):
         """

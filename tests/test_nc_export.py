@@ -194,8 +194,16 @@ class NCExportTestCase(unittest.TestCase):
         self.assertTrue(tools)
         holes = sum(int(re.search(r"(\d+) holes", c).group(1)) for c in tools)
         self.assertEqual(holes, len(exc.drills))
-        self.assertIn("(  Feedrate_Z: %.4g in/min, Spindle Speed: not set)" % (40.0 / INCH),
-                      comments)
+        # No speed set for the bits: the default one, given with every M03
+        self.assertIn("(  Feedrate_Z: %.4g in/min, Spindle Speed: 10000 RPM [default])"
+                      % (40.0 / INCH), comments)
+        starts = [i for i, c in enumerate(comments) if c.startswith("M03")]
+        self.assertEqual(len(starts), len(tools))
+        for i in starts:
+            self.assertTrue(comments[i].startswith("M03 S10000 "), comments[i])
+            # Then one wait for it to reach speed
+            self.assertTrue(comments[i + 1].startswith("G4 P1 "), comments[i + 1])
+            self.assertFalse(comments[i + 2].startswith("G4"), comments[i + 2])
         self.assertFalse(any(c.startswith("(Max cut length") for c in comments))
 
     def dialog_export(self, job, typed_name, chosen_filter):
@@ -356,14 +364,14 @@ class NCExportTestCase(unittest.TestCase):
         dia = job.job_info["tooldia"]
         travel = self.fc.collection.get_by_name('simple1.gbr_iso').options["travelz"]
         change = "G00 Z%.4f" % (15.0 / INCH)
-        self.assertEqual(gcode[:19], [
+        self.assertEqual(gcode[:20], [
             "G20", "G90", "G94", "", "G01 F%.2f" % (200.0 / INCH), "",
             "M5", change, "G00 X0.0000 Y0.0000", "T1", "M6",
             "(MSG, Change to End mill [0.8mm], Tool Dia = %.4f)" % dia,
             "M0 (Fit T1 End mill [0.8mm], zero Z, resume)", change, "",
-            "M03 S10000", "G00 Z%.4f" % travel, "G01 F%.2f" % (200.0 / INCH),
-            gcode[18]])
-        self.assertTrue(gcode[18].startswith("G00 X"))  # Then off to the first cut
+            "M03 S10000", "G4 P1", "G00 Z%.4f" % travel, "G01 F%.2f" % (200.0 / INCH),
+            gcode[19]])
+        self.assertTrue(gcode[19].startswith("G00 X"))  # Then off to the first cut
         self.assertEqual(sum(l == "M6" for l in gcode), 1)
 
     def test_drilling_changes_tool_for_every_bit(self):

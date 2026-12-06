@@ -212,9 +212,8 @@ class DblSidedTool(FlatCAMTool):
         self.marker_axes = None
         self.picked = []  # (x, y) of the holes picked, in order
 
-        # How far the project was moved by move_origin(), in total, so that
-        # a file opened afterwards with "Open..." can be moved the same way
-        self.origin_shift = (0.0, 0.0)
+        # The alignment holes are kept with the project (see origin_shift)
+        self.alignment_holes.textChanged.connect(self.remember_holes)
 
         # The object chosen as the bottom copper
         self.bottom_object = None
@@ -242,6 +241,87 @@ class DblSidedTool(FlatCAMTool):
 
     # Value of an object's options["side"] when its G-code is to be mirrored
     BOTTOM = "bottom"
+
+    # Project options (saved with the project) holding how far move_origin()
+    # moved the project, and the alignment holes
+    SHIFT_OPTION = "dblsided_origin_shift"
+    HOLES_OPTION = "dblsided_alignment_holes"
+
+    @property
+    def origin_shift(self):
+        """
+        How far the project was moved by move_origin(), in total, so that a
+        Gerber or Excellon file opened afterwards is moved the same way (see
+        move_opened()). Kept in the project's options, so it is saved with it.
+        """
+        shift = self.app.options.get(self.SHIFT_OPTION) or (0.0, 0.0)
+        return float(shift[0]), float(shift[1])
+
+    @origin_shift.setter
+    def origin_shift(self, shift):
+        self.app.options[self.SHIFT_OPTION] = [float(shift[0]), float(shift[1])]
+
+    def remember_holes(self, text):
+        self.app.options[self.HOLES_OPTION] = text
+
+    def restore_from_project(self):
+        """After a project is opened: its alignment holes back in the form."""
+        text = self.app.options.get(self.HOLES_OPTION)
+        if text is not None and text != self.alignment_holes.text():
+            self.alignment_holes.setText(text)
+        self.choose_bottom_layer()
+
+    def move_opened(self, obj):
+        """
+        Moves a Gerber or Excellon object just opened from a file by as much
+        as the project was moved to put alignment hole 1 at X0 Y0, so it
+        lines up with the rest. Thread-safe.
+        """
+        sx, sy = self.origin_shift
+        if not (sx or sy):
+            return
+        obj.offset((sx, sy))
+        self.app.inform.emit("Opened %s, moved by (%.4f, %.4f) like the rest of the project, "
+                             "so alignment hole 1 stays at X0 Y0." % (obj.options["name"], sx, sy))
+
+    def prepare_job(self, obj):
+        """
+        Before a CNC job is generated from ``obj``: picking is finished, and
+        the origin moved to alignment hole 1 if "Set origin at first hole" is
+        ticked and it is not there yet, so every job, top, bottom and
+        drilling, shares the same X0 Y0. Geometry made from the bottom copper
+        is marked as the bottom.
+        """
+        if self.pick_button.isChecked():
+            self.pick_button.setChecked(False)  # Applies the holes
+        else:
+            self.origin_at_first_hole()
+        source = self.bottom_source(obj)
+        if source is not None and obj.options.get("side") != self.BOTTOM:
+            obj.options["side"] = self.BOTTOM
+            self.app.inform.emit("%s was made from the bottom copper %s: its G-code is mirrored."
+                                 % (obj.options["name"], source.options["name"]))
+
+    def bottom_source(self, obj):
+        """
+        The bottom copper Gerber that Geometry ``obj`` was made from (its name
+        starts with the Gerber's name and "_", as isolation, cutout and the
+        like name it), or None.
+        """
+        if not isinstance(obj, FlatCAMGeometry):
+            return None
+        for gerber in self.app.collection.get_list():
+            if isinstance(gerber, FlatCAMGerber) and gerber.options.get("side") == self.BOTTOM \
+                    and obj.options["name"].startswith(gerber.options["name"] + "_"):
+                return gerber
+        return None
+
+    def made_from(self, gerber):
+        """Geometry and CNC job objects whose names show they were made from ``gerber``."""
+        prefix = gerber.options["name"] + "_"
+        return [obj for obj in self.app.collection.get_list()
+                if isinstance(obj, (FlatCAMGeometry, FlatCAMCNCjob))
+                and obj.options["name"].startswith(prefix)]
 
     def units(self):
         return str(self.app.options.get("units", "IN")).upper()
@@ -358,11 +438,26 @@ class DblSidedTool(FlatCAMTool):
             if other is not obj and isinstance(other, FlatCAMGerber) \
                     and other.options.get("side") == self.BOTTOM:
                 del other.options["side"]
+                for made in self.made_from(other):
+                    if isinstance(made, FlatCAMGeometry):
+                        made.options.pop("side", None)
         obj.options["side"] = self.BOTTOM
         self.bottom_object = obj
+        message = ("Bottom copper: %s. It stays lined up with the top on the plot; "
+                   "its G-code is mirrored when generated." % obj.options["name"])
+        stale = []
+        if isinstance(obj, FlatCAMGerber):
+            # Geometry already made from it is the bottom too
+            for made in self.made_from(obj):
+                if isinstance(made, FlatCAMGeometry):
+                    made.options["side"] = self.BOTTOM
+                elif made.options["name"] not in stale:
+                    stale.append(made.options["name"])
+        if stale:
+            message = ("[warning] " + message + " These CNC jobs were made before, not "
+                       "mirrored: generate them again: %s." % ", ".join(stale))
         self.choose_bottom_layer()
-        self.app.inform.emit("Bottom copper: %s. It stays lined up with the top on the plot; "
-                             "its G-code is mirrored when generated." % obj.options["name"])
+        self.app.inform.emit(message)
         return True
 
     def mirror_origin(self):
@@ -579,13 +674,7 @@ class DblSidedTool(FlatCAMTool):
         new = [obj for obj in self.app.collection.get_list() if id(obj) not in before]
         if not new:
             return None
-        obj = new[-1]
-        sx, sy = self.origin_shift
-        if sx or sy:
-            obj.offset((sx, sy))
-            obj.plot()
-            self.app.inform.emit("Opened %s, moved by (%.4f, %.4f) like the rest of the "
-                                 "project." % (obj.options["name"], sx, sy))
+        obj = new[-1]  # Moved like the rest of the project by open_gerber()
         self.set_bottom(obj)
         return obj
 

@@ -3,7 +3,11 @@ The Double-Sided PCB Tool: picking alignment holes on the plot.
 """
 
 import math
+import os
+import re
+import shutil
 import sys
+import tempfile
 import time
 import unittest
 from types import SimpleNamespace
@@ -727,3 +731,170 @@ class DeeperIndexHolesTestCase(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OriginStaysAtHole1TestCase(unittest.TestCase):
+    """
+    Every job of a double-sided board, drilling, top and bottom, has
+    alignment hole 1 at X0 Y0: whether or not picking was finished, for
+    files opened afterwards, and after the project is saved and opened again.
+    """
+
+    wait_for = PickAlignmentHolesTestCase.wait_for
+    hole = DoubleSidedWorkflowTestCase.hole
+    isolation_job = DoubleSidedWorkflowTestCase.isolation_job
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+        self.fc = App(user_defaults=False)
+        self.messages = []
+        self.fc.inform.connect(self.messages.append)
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname='Top')
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.drills = self.fc.collection.get_by_name('case1.drl')
+        self.holes = [(d["point"].x, d["point"].y) for d in self.drills.drills]
+        self.tool = self.fc.dblsidedtool
+        self.tool.run()
+        self.first, self.second = self.hole(1.311, 0.0), self.hole(1.832, 0.0)
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def drill_job(self, drills=None, name='case1.drl'):
+        drills = drills or self.drills
+        self.fc.collection.set_all_inactive()
+        self.fc.collection.set_active(name)
+        self.app.processEvents()
+        drills.ui.tools_table.selectAll()
+        drills.on_create_cncjob_button_click()
+        return self.wait_for(name + '_cnc')
+
+    def drilled(self, job):
+        """(x, y) of every hole a drilling job drills."""
+        return [(float(m.group(1)), float(m.group(2))) for m in
+                re.finditer(r"G00 X(-?[\d.]+) ?Y(-?[\d.]+)\n(?=G01 Z)", job.gcode)]
+
+    def assert_hole_1_at_origin(self, job):
+        holes = self.drilled(job)
+        self.assertIn((0.0, 0.0), holes)
+        self.assertNotIn((round(self.first[0], 4), round(self.first[1], 4)), holes)
+
+    def test_holes_picked_but_picking_not_finished(self):
+        self.tool.pick_button.setChecked(True)
+        for x, y in (self.first, self.second):
+            self.tool.on_pick_click(SimpleNamespace(button=1, xdata=x, ydata=y))
+        # Generating the drill job finishes picking: the origin moves first
+        job = self.drill_job()
+        self.assertFalse(self.tool.pick_button.isChecked())
+        self.assert_hole_1_at_origin(job)
+        self.assertEqual(self.tool.origin_shift, (-self.first[0], -self.first[1]))
+
+    def test_holes_typed_in(self):
+        top = self.fc.collection.get_by_name('Top')
+        before = top.bounds()
+        self.tool.alignment_holes.setText("(%.4f, %.4f), (%.4f, %.4f)" % (self.first + self.second))
+        geo, job = self.isolation_job(top)  # The top job is the first one made
+        self.assertAlmostEqual(top.bounds()[0], before[0] - self.first[0])
+        self.assertEqual(self.tool.typed_holes()[0], (0.0, 0.0))
+        self.assert_hole_1_at_origin(self.drill_job())
+
+    def test_file_opened_after_the_origin_moved_is_moved_too(self):
+        self.tool.alignment_holes.setText("(%.4f, %.4f), (%.4f, %.4f)" % (self.first + self.second))
+        self.tool.origin_at_first_hole()
+        # The drill file exported again from the PCB program and opened again
+        self.fc.open_excellon('tests/excellon_files/case1.drl', outname='again.drl')
+        again = self.fc.collection.get_by_name('again.drl')
+        self.assertTrue(any("Opened again.drl, moved by" in m for m in self.messages))
+        self.assert_hole_1_at_origin(self.drill_job(again, 'again.drl'))
+        # And a Gerber
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname='Top again')
+        for a, b in zip(self.fc.collection.get_by_name('Top again').bounds(),
+                        self.fc.collection.get_by_name('Top').bounds()):
+            self.assertAlmostEqual(a, b)
+
+    def test_kept_with_the_project(self):
+        self.tool.alignment_holes.setText("(%.4f, %.4f), (%.4f, %.4f)" % (self.first + self.second))
+        self.tool.origin_at_first_hole()
+        holes = self.tool.alignment_holes.text()
+        path = os.path.join(self.dir, "board.fc")
+        self.fc.save_project(path)
+
+        # A new project starts unmoved, with nothing to move files by
+        self.fc.on_file_new()
+        self.assertEqual(self.tool.origin_shift, (0.0, 0.0))
+        self.fc.open_excellon('tests/excellon_files/case1.drl', outname='fresh.drl')
+        self.assertEqual([(d["point"].x, d["point"].y) for d in
+                          self.fc.collection.get_by_name('fresh.drl').drills], self.holes)
+
+        # Opened again: moved as before, holes back in the form, and a file
+        # opened now is moved like the rest
+        self.fc.open_project(path)
+        self.assertEqual(self.tool.origin_shift, (-self.first[0], -self.first[1]))
+        self.assertEqual(self.tool.alignment_holes.text(), holes)
+        self.fc.open_excellon('tests/excellon_files/case1.drl', outname='later.drl')
+        later = self.fc.collection.get_by_name('later.drl')
+        self.assert_hole_1_at_origin(self.drill_job(later, 'later.drl'))
+
+    def test_bottom_isolation_made_before_the_bottom_was_chosen(self):
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname='Bottom')
+        bottom = self.fc.collection.get_by_name('Bottom')
+        self.tool.alignment_holes.setText("(%.4f, %.4f), (%.4f, %.4f)" % (self.first + self.second))
+        bottom.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
+        geo = self.fc.collection.get_by_name("Bottom_iso")
+        geo.generatecncjob(use_thread=False, segmentlength=None)
+        self.assertNotIn("mirror", self.fc.collection.get_by_name("Bottom_iso_cnc").job_info)
+
+        # Chosen as the bottom now: its geometry is the bottom too, and the
+        # job made before is to be generated again
+        self.tool.set_bottom(bottom)
+        self.assertEqual(geo.options["side"], "bottom")
+        self.assertIn("generate them again: Bottom_iso_cnc", self.messages[-1])
+        geo.generatecncjob(use_thread=False, segmentlength=None, outname="Bottom_iso_cnc2")
+        self.assertIn("mirror", self.fc.collection.get_by_name("Bottom_iso_cnc2").job_info)
+
+    def test_bottom_geometry_unmarked_in_a_saved_project_is_mirrored(self):
+        # As in a project saved before: the Gerber marked, its geometry not
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname='Bottom')
+        bottom = self.fc.collection.get_by_name('Bottom')
+        self.tool.alignment_holes.setText("(%.4f, %.4f), (%.4f, %.4f)" % (self.first + self.second))
+        bottom.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
+        bottom.options["side"] = "bottom"
+        geo = self.fc.collection.get_by_name("Bottom_iso")
+        self.assertNotIn("side", geo.options)
+        geo.generatecncjob(use_thread=False, segmentlength=None)
+        self.assertIn("mirror", self.fc.collection.get_by_name("Bottom_iso_cnc").job_info)
+        self.assertTrue(any("Bottom_iso was made from the bottom copper Bottom" in m
+                            for m in self.messages))
+
+
+class SpindleSpeedTestCase(unittest.TestCase):
+    """Every spindle start has a speed, so GRBL turns the spindle on."""
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+        self.fc = App(user_defaults=False)
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr')
+        self.library = self.fc.tool_library
+
+    def job(self, name):
+        gerber = self.fc.collection.get_by_name('simple1.gbr')
+        gerber.isolate(dia=0.01, passes=1, overlap=0.1, combine=True)
+        geo = self.fc.collection.get_by_name('simple1.gbr_iso')
+        geo.options["spindlespeed"] = None
+        geo.generatecncjob(use_thread=False, segmentlength=None, outname=name)
+        return self.fc.collection.get_by_name(name)
+
+    def test_tool_without_a_speed_gets_the_default(self):
+        job = self.job("a")
+        starts = [l for l in job.gcode.splitlines() if l.startswith("M03")]
+        self.assertEqual(starts, ["M03 S10000"])
+        self.assertIn("M03 S10000\nG4 P1\n", job.gcode)
+        self.assertIn("(Spindle Speed: 10000 RPM [default])", job.header_comments())
+
+    def test_default_speed_and_wait_set_in_the_tool_tab(self):
+        self.library.spindle_entry.setValue(8000)
+        self.library.dwell_entry.setValue(0.0)
+        self.library.on_operations_changed()
+        self.assertEqual(self.fc.defaults["cutting_job_end"]["spindle"], 8000)
+        job = self.job("b")
+        self.assertIn("M03 S8000\n", job.gcode)
+        self.assertNotIn("G4", job.gcode)

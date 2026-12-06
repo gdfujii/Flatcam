@@ -265,6 +265,25 @@ since GRBL has no G83 cycle. Generate the drill job after picking the holes.
 
 ### Fixes
 
+- **Double-sided boards: X0 Y0 always at alignment hole 1.** The origin
+  only moved to hole 1 when picking was finished by clicking Pick on Plot
+  off, so jobs made with picking still on (or with holes typed in) kept the
+  board's own origin, its lower left corner, and the copper came out offset
+  from the holes. Now the origin moves before any CNC job is generated;
+  files opened later are moved too; and the move and the alignment holes
+  are kept with the project.
+- **Bottom geometry made before the bottom was chosen is mirrored.**
+  Choosing the bottom copper now also marks the isolation and other
+  geometry already made from it (and lists its CNC jobs to generate
+  again), and generating from such geometry in an older project mirrors it.
+- **The spindle always gets a speed.** A tool without a spindle speed gave
+  `M03` with no `S`, which GRBL runs at speed 0, so the spindle did not
+  start. Every `M03` now has a speed: the tool's, or the new **Spindle**
+  setting on the Tool tab (default 10000 RPM), followed by a wait for the
+  spindle to reach speed (`G4 P1`, default 1 s). The header says
+  "10000 RPM (default)" when the default is used. The export's "Dwell"
+  option no longer adds a second `G4`.
+
 - Showing an object from code, as Mirror Object does, failed to tick its box
   in the Project list (a leftover of the PyQt6 port).
 - Double-Sided PCB Tool:
@@ -393,9 +412,13 @@ marks that line for the Double-Sided tool.
      same pin through hole 2.
    - Drill diam.: your pin diameter, for example `3.0`
    - **Set origin at first hole** (ticked by default): the first alignment
-     hole becomes X0 Y0. When picking finishes, or when you click Create
-     Alignment Drill, every Gerber, drill and geometry object moves by the
-     same amount, and so do the holes and the Point in the form. CNC jobs
+     hole becomes X0 Y0. When picking finishes, when you click Create
+     Alignment Drill, or at the latest when the first CNC job (drilling,
+     top or bottom) is generated, every Gerber, drill and geometry object
+     moves by the same amount, and so do the holes and the Point in the
+     form. So every job's X0 Y0 is hole 1, even if you never click Pick on
+     Plot off. A Gerber or drill file opened afterwards is moved the same
+     way, and the move and the holes are saved with the project. CNC jobs
      made before can't be moved; the tool lists them to generate again.
 3. Click **Create Alignment Drill**. "Alignment Drills" has your holes and
    their mirror images on the other side of the axis, the first hole at X0
