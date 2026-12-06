@@ -201,8 +201,14 @@ counts the holes and asks for at least two; at most four can be picked.
 Picking continues from holes already typed in, and stops when the button is
 clicked again, the alignment drills are created or an object is mirrored.
 
+**When the holes are picked, click Pick on Plot again to turn picking off.**
+That is the step that sets X0 Y0 at the first hole picked (and the mirror
+axis from holes 1 and 2). A reminder under the button says so, in bold while
+picking is still on, and the note next to the button asks for it once two
+holes are picked.
+
 With **Set origin at first hole** (ticked by default), the first alignment
-hole becomes X0 Y0 when picking finishes or the alignment drills are
+hole becomes X0 Y0 when picking is turned off or the alignment drills are
 created: every Gerber, Excellon and Geometry object moves by the same
 amount, along with the alignment holes and mirror point in the form. CNC
 jobs can't be moved, so the tool names any that need generating again.
@@ -402,8 +408,10 @@ marks that line for the Double-Sided tool.
      `(-5, 5), (-5, 28)`. Or pick holes of the board's own drill file: click
      **Pick on Plot**, click two to four drill holes on the plot (each click
      takes the nearest hole of a shown drill file, marked with a numbered
-     red ring; click a ring again to drop it), then click **Pick on Plot**
-     again. **Pick holes 1 and 2 on one horizontal line** (side by side)
+     red ring; click a ring again to drop it), then **click Pick on Plot
+     again to turn picking off. This sets X0 Y0 at the first hole picked:
+     don't skip it.** Check the status bar for "Origin moved to the first
+     alignment hole". **Pick holes 1 and 2 on one horizontal line** (side by side)
      to flip left to right, or on one vertical line to flip top to bottom.
    - **Mirror axis from holes 1 and 2** (ticked by default) fills in Mirror
      Axis and Point from the holes, as described above, so you can skip
@@ -412,12 +420,13 @@ marks that line for the Double-Sided tool.
      same pin through hole 2.
    - Drill diam.: your pin diameter, for example `3.0`
    - **Set origin at first hole** (ticked by default): the first alignment
-     hole becomes X0 Y0. When picking finishes, when you click Create
-     Alignment Drill, or at the latest when the first CNC job (drilling,
-     top or bottom) is generated, every Gerber, drill and geometry object
-     moves by the same amount, and so do the holes and the Point in the
-     form. So every job's X0 Y0 is hole 1, even if you never click Pick on
-     Plot off. A Gerber or drill file opened afterwards is moved the same
+     hole becomes X0 Y0. When you turn picking off (click Pick on Plot
+     again) or click Create Alignment Drill, every Gerber, drill and
+     geometry object moves by the same amount, and so do the holes and the
+     Point in the form. Turn picking off before generating any CNC job. If
+     you forget, generating the first CNC job (drilling, top or bottom)
+     turns it off and moves the origin first, so every job's X0 Y0 is still
+     hole 1. A Gerber or drill file opened afterwards is moved the same
      way, and the move and the holes are saved with the project. CNC jobs
      made before can't be moved; the tool lists them to generate again.
 3. Click **Create Alignment Drill**. "Alignment Drills" has your holes and
@@ -427,7 +436,8 @@ marks that line for the Double-Sided tool.
 ### 5. Side 1: top, copper facing up
 
 1. Clamp the blank. Set **X0 Y0** at the board's origin: with "Set origin
-   at first hole", that is where the first alignment hole goes. Set **Z0**
+   at first hole" (and picking turned off, step 4), that is where the first
+   alignment hole goes. Set **Z0**
    on the copper.
 2. **Alignment holes:** select "Alignment Drills", tick all tools, and
    click **Generate** under Create CNC Job. They must go through the board

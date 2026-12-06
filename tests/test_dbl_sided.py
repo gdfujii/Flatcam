@@ -62,6 +62,19 @@ class PickAlignmentHolesTestCase(unittest.TestCase):
         self.assertEqual([t.get_text() for t in ax.texts], ["1", "2"])
         self.assertEqual(ax.get_xlim(), self.fc.plotcanvas.axes.get_xlim())
 
+    def test_reminder_to_turn_picking_off(self):
+        reminder = self.tool.pick_reminder
+        self.assertIn('click "Pick on Plot" again to turn picking off', reminder.text())
+        self.assertIn("X0 Y0 at the first hole", reminder.text())
+        self.assertFalse(reminder.text().startswith("<b>"))
+        self.tool.pick_button.setChecked(True)
+        self.assertTrue(reminder.text().startswith("<b>"))  # Stands out while picking
+        self.click(*self.holes[0])
+        self.click(*self.holes[1])
+        self.assertIn("again to turn it off and set X0 Y0 at hole 1", self.tool.pick_status.text())
+        self.tool.pick_button.setChecked(False)
+        self.assertFalse(reminder.text().startswith("<b>"))
+
     def test_click_away_from_holes_picks_nothing(self):
         self.tool.pick_button.setChecked(True)
         radius = self.tool.pick_radius()

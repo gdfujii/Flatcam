@@ -108,7 +108,9 @@ class DblSidedTool(FlatCAMTool):
             "While pressed, click drill holes on the plot to use them "
             "as alignment holes: each click takes the nearest hole of "
             "a shown Excellon object. Click a picked hole again to drop "
-            "it. Pick at least 2, then click again to finish."
+            "it. Pick at least 2, then click again to turn picking off: "
+            "that sets X0 Y0 at the first hole picked (if \"Set origin at "
+            "first hole\" is ticked) and the mirror axis from holes 1 and 2."
         )
         self.pick_status = QtWidgets.QLabel()
         self.pick_status.setWordWrap(True)
@@ -116,13 +118,18 @@ class DblSidedTool(FlatCAMTool):
         pick_row.addWidget(self.pick_button)
         pick_row.addWidget(self.pick_status, 1)
         form_layout.addRow("", pick_row)
+        # Always shown, so the last step of picking is not forgotten
+        self.pick_reminder = QtWidgets.QLabel(self.PICK_REMINDER)
+        self.pick_reminder.setWordWrap(True)
+        form_layout.addRow("", self.pick_reminder)
 
         ## Origin at the first alignment hole
         self.origin_cb = QtWidgets.QCheckBox("Set origin at first hole")
         self.origin_cb.setChecked(True)
         self.origin_cb.setToolTip(
-            "When picking finishes, or the alignment drill is created, "
-            "move every Gerber, Excellon and Geometry object so that the "
+            "When picking is turned off (click \"Pick on Plot\" again), or "
+            "the alignment drill is created, move every Gerber, Excellon "
+            "and Geometry object so that the "
             "first alignment hole is at X0 Y0. Zero the machine on that "
             "hole's pin. CNC jobs can't be moved: generate them again "
             "afterwards."
@@ -797,11 +804,18 @@ class DblSidedTool(FlatCAMTool):
                                      % (len(self.picked), 2 - len(self.picked),
                                         "" if len(self.picked) == 1 else "s"))
         elif len(self.picked) < self.MAX_HOLES:
-            self.pick_status.setText("%d picked (up to %d). Click \"Pick on Plot\" again when done."
-                                     % (len(self.picked), self.MAX_HOLES))
+            self.pick_status.setText("%d picked (up to %d). Click \"Pick on Plot\" again to turn "
+                                     "it off and set X0 Y0 at hole 1." % (len(self.picked), self.MAX_HOLES))
         else:
-            self.pick_status.setText("%d picked, the most. Click \"Pick on Plot\" again when done."
-                                     % len(self.picked))
+            self.pick_status.setText("%d picked, the most. Click \"Pick on Plot\" again to turn "
+                                     "it off and set X0 Y0 at hole 1." % len(self.picked))
+        # The reminder stands out while picking is still on
+        picking = self.pick_button.isChecked()
+        self.pick_reminder.setText(("<b>%s</b>" if picking else "%s") % self.PICK_REMINDER)
+
+    PICK_REMINDER = ("Reminder: when the holes are picked, click \"Pick on Plot\" again to turn "
+                     "picking off. That sets X0 Y0 at the first hole picked, so the drilling, "
+                     "top and bottom jobs all share it. Zero the machine on that hole.")
 
     def show_picked(self):
         """Marks and numbers the picked holes on the plot."""
