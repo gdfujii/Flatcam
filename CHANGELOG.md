@@ -318,7 +318,10 @@ numbered in the order to run them:
 | `Board - 3 Bottom.nc` | Isolation of the bottom copper, mirrored. |
 
 A dialog shows which copper is which, the board name, the folder, and the
-files, saying which ones replace an existing file.
+files, saying which ones replace an existing file. With more than one drill
+file (Excellon object) in the project, tick the ones to drill: all are
+ticked to start with, and a hole in more than one of them is drilled once.
+"Alignment Drills" is not listed, since step 0 drills those holes.
 
 - **The index holes are drilled in step 0 only**, with any mirror images a
   pin needs. They are left out of step 1.

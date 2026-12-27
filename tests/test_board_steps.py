@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from PyQt6 import QtWidgets
+from shapely.geometry import Point
 
 import BoardSteps
 from FlatCAMApp import App
@@ -156,13 +157,58 @@ class BoardStepsTestCase(unittest.TestCase):
         self.pick(self.first, self.second)
         open(os.path.join(self.dir, "Axis - 2 Top.nc"), "w").close()
         dialog = BoardSteps.StepsDialog(self.steps, self.dir)
-        self.assertEqual(dialog.choices(), (self.dir, "Axis", self.top, self.bottom))
+        self.assertEqual(dialog.choices(), (self.dir, "Axis", self.top, self.bottom, [self.drills]))
+        self.assertEqual(dialog.drill_boxes, [])  # One drill file: nothing to choose
         self.assertEqual(dialog.files_label.text().split("\n"), [
             "Axis - 0 Index Drill.nc", "Axis - 1 Drill.nc",
             "Axis - 2 Top.nc   (replaces the existing file)", "Axis - 3 Bottom.nc"])
         self.assertTrue(dialog.ok.isEnabled())
         dialog.top_combo.setCurrentIndex(dialog.bottom_combo.currentIndex())
         self.assertFalse(dialog.ok.isEnabled())
+
+    def second_drill_file(self):
+        """Another drill file: one hole of its own, and one that case1.drl has too."""
+        x, y = self.first
+
+        def init(obj, app):
+            obj.tools = {"1": {"C": self.size}}
+            obj.drills = [{"point": Point(x + 0.5, y + 0.0123), "tool": "1"},
+                          {"point": Point(x, y), "tool": "1"}]
+            obj.create_geometry()
+        return self.fc.new_object("excellon", "unplated.drl", init)
+
+    def test_choice_of_drill_files(self):
+        second = self.second_drill_file()
+        self.tool.drill_dia.set_value(0.05)
+        self.pick(self.first, self.second)
+        self.tool.on_create_alignment_holes()  # "Alignment Drills" is not offered
+        dialog = BoardSteps.StepsDialog(self.steps, self.dir)
+        self.assertEqual([obj for _, obj in dialog.drill_boxes], [self.drills, second])
+        self.assertEqual(dialog.choices()[4], [self.drills, second])  # All, to start with
+
+        def drilled():
+            self.steps.run(*dialog.choices())
+            with open(os.path.join(self.dir, "Axis - 1 Drill.nc")) as f:
+                text = f.read()
+            return len(self.holes(text)), re.search(r"\(Source: (.*)\)", text).group(1)
+
+        count = len(self.drills.drills)
+        # The hole in both files, an index hole, is not drilled in step 1
+        self.assertEqual(drilled(), (count - 2 + 1, "case1.drl, unplated.drl"))
+        dialog.drill_boxes[1][0].setChecked(False)
+        self.assertEqual(drilled(), (count - 2, "case1.drl"))
+        dialog.drill_boxes[1][0].setChecked(True)
+        dialog.drill_boxes[0][0].setChecked(False)
+        self.assertEqual(drilled(), (1, "unplated.drl"))
+        # None: no drill step, and the index holes still get their size
+        dialog.drill_boxes[1][0].setChecked(False)
+        self.assertNotIn("1 Drill", dialog.files_label.text())
+        self.assertIn("0 Index Drill", dialog.files_label.text())
+        files, _ = self.steps.run(*dialog.choices())
+        self.assertEqual([os.path.basename(f) for f in files],
+                         ["Axis - 0 Index Drill.nc", "Axis - 2 Top.nc", "Axis - 3 Bottom.nc"])
+        self.assertAlmostEqual(self.fc.collection.get_by_name("Axis - 0 Index Drill")
+                               .job_info["tools"][0]["dia"], 1.2 / 25.4)
 
 
 if __name__ == "__main__":

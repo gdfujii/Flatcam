@@ -86,12 +86,12 @@ class BoardSteps:
             return os.path.splitext(os.path.basename(self.app.project_filename))[0]
         return "Board"
 
-    def steps(self, top, bottom):
-        """The steps there is something to do in."""
+    def steps(self, top, bottom, drills=None):
+        """The steps there is something to do in (see run())."""
         steps = []
         if self.dblsided.alignment_holes.text().strip():
             steps.append(INDEX)
-        if self.drill_files():
+        if self.drill_files() if drills is None else drills:
             steps.append(DRILL)
         if top is not None:
             steps.append(TOP)
@@ -105,7 +105,7 @@ class BoardSteps:
 
     ### Making the steps
 
-    def run(self, folder, name, top, bottom):
+    def run(self, folder, name, top, bottom, drills=None):
         """
         Generates every step, then saves them: nothing is saved unless all
         could be generated.
@@ -114,12 +114,13 @@ class BoardSteps:
         :param name: Start of the file names.
         :param top: Top copper Gerber, or None.
         :param bottom: Bottom copper Gerber, or None.
+        :param drills: The drill files to use (default: all, see drill_files()).
         :return: (names of the files, warnings given along the way)
         """
         said = []
         self.app.inform.connect(said.append)
         try:
-            jobs = self.generate(name, top, bottom)
+            jobs = self.generate(name, top, bottom, drills)
             files = []
             for step, job in jobs:
                 # The project's text before and after, as in a job exported by hand
@@ -136,9 +137,11 @@ class BoardSteps:
         self.app.inform.emit("Saved %d G-code files to %s" % (len(files), folder))
         return files, warnings
 
-    def generate(self, name, top, bottom):
+    def generate(self, name, top, bottom, drills=None):
         """:return: [(step, CNC job)]"""
         tool = self.dblsided
+        if drills is None:
+            drills = self.drill_files()
         if top is not None and top is bottom:
             raise StepsError("The top and bottom copper are the same object.")
 
@@ -155,7 +158,7 @@ class BoardSteps:
             raise StepsError("The bottom copper needs a mirror axis: pick alignment holes 1 and 2 "
                              "in the Double-Sided PCB Tool.")
 
-        index, others = self.sort_holes(bottom is not None)
+        index, others = self.sort_holes(bottom is not None, drills)
         if not (index or others or top or bottom):
             raise StepsError("There is nothing to make G-code from: open the board's Gerber and "
                              "drill files first.")
@@ -173,7 +176,7 @@ class BoardSteps:
             jobs.append((INDEX, job))
             fitted = job.gcode_parts["tools"][-1]["dia"]
         if others:
-            source = ", ".join(o.options["name"] for o in self.drill_files())
+            source = ", ".join(o.options["name"] for o in drills)
             jobs.append((DRILL, self.drill_job(source, others, "%s - %s" % (name, DRILL),
                                                fitted_dia=fitted)))
         for step, gerber in ((TOP, top), (BOTTOM, bottom)):
@@ -181,23 +184,27 @@ class BoardSteps:
                 jobs.append((step, self.isolation_job(gerber, "%s - %s" % (name, step))))
         return jobs
 
-    def sort_holes(self, double_sided):
+    def sort_holes(self, double_sided, drills):
         """
-        The holes to drill, [(x, y, diameter)]: (index holes, all others).
-        An index hole that is a hole of the board is that hole's size;
+        The holes to drill, [(x, y, diameter)]: (index holes, all others in
+        the ``drills`` files). An index hole that is a hole of the board, in
+        those files or else in any other drill file, is that hole's size;
         otherwise it is the Double-Sided PCB Tool's "Drill diam.". No hole is
         in both lists, or twice in one.
         """
         tool = self.dblsided
-        board = []
-        seen = set()
-        for obj in self.drill_files():
-            for drill in obj.drills:
-                hole = (drill["point"].x, drill["point"].y, obj.tools[drill["tool"]]["C"])
-                key = tuple(round(v, 4) for v in hole)
-                if key not in seen:  # Joined drill files hold the same holes again
-                    seen.add(key)
-                    board.append(hole)
+
+        def holes_of(files):
+            holes = {}
+            for obj in files:
+                for drill in obj.drills:
+                    hole = (drill["point"].x, drill["point"].y, obj.tools[drill["tool"]]["C"])
+                    # Joined drill files hold the same holes again
+                    holes.setdefault(tuple(round(v, 4) for v in hole), hole)
+            return list(holes.values())
+
+        board = holes_of(drills)
+        unused = holes_of([f for f in self.drill_files() if f not in drills])
 
         if not tool.typed_holes():
             return [], board
@@ -206,7 +213,11 @@ class BoardSteps:
             raise StepsError("Set the mirror axis in the Double-Sided PCB Tool.")
 
         def board_size(place):
-            return max((h[2] for h in board if tool.same_place(h, place)), default=None)
+            for holes in (board, unused):
+                sizes = [h[2] for h in holes if tool.same_place(h, place)]
+                if sizes:
+                    return max(sizes)
+            return None
 
         index = []
         for place, n in pins:
@@ -257,7 +268,7 @@ class BoardSteps:
 
 
 class StepsDialog(QtWidgets.QDialog):
-    """Which copper is which, and where the files go."""
+    """Which copper is which, which drill files to use, and where the files go."""
 
     def __init__(self, steps, folder, parent=None):
         QtWidgets.QDialog.__init__(self, parent)
@@ -271,6 +282,22 @@ class StepsDialog(QtWidgets.QDialog):
         self.bottom_combo = self._copper_combo(bottom)
         form.addRow("Top copper:", self.top_combo)
         form.addRow("Bottom copper:", self.bottom_combo)
+
+        # A choice of drill files only if there is one to make
+        self.drill_boxes = []
+        files = steps.drill_files()
+        if len(files) > 1:
+            boxes = QtWidgets.QVBoxLayout()
+            for obj in files:
+                box = QtWidgets.QCheckBox("%s (%d holes)" % (obj.options["name"].replace("&", "&&"),
+                                                             len(obj.drills)))
+                box.setChecked(True)
+                box.setToolTip("Drill this file's holes. A hole that is in more than one of the "
+                               "ticked files is drilled once.")
+                box.toggled.connect(self.show_files)
+                boxes.addWidget(box)
+                self.drill_boxes.append((box, obj))
+            form.addRow("Drill files:", boxes)
 
         self.name_entry = QtWidgets.QLineEdit(steps.guess_name(top, bottom))
         self.name_entry.setToolTip("Start of the file names.")
@@ -312,9 +339,11 @@ class StepsDialog(QtWidgets.QDialog):
         return combo
 
     def choices(self):
-        """(folder, name, top, bottom), as for BoardSteps.run()."""
+        """(folder, name, top, bottom, drills), as for BoardSteps.run()."""
+        drills = [obj for box, obj in self.drill_boxes if box.isChecked()] if self.drill_boxes \
+            else self.steps.drill_files()
         return (self.folder_entry.text().strip(), self.name_entry.text().strip(),
-                self.top_combo.currentData(), self.bottom_combo.currentData())
+                self.top_combo.currentData(), self.bottom_combo.currentData(), drills)
 
     def on_browse(self):
         folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Folder for the G-code files",
@@ -323,9 +352,9 @@ class StepsDialog(QtWidgets.QDialog):
             self.folder_entry.setText(folder)
 
     def show_files(self, *args):
-        folder, name, top, bottom = self.choices()
+        folder, name, top, bottom, drills = self.choices()
         lines = []
-        for step in self.steps.steps(top, bottom):
+        for step in self.steps.steps(top, bottom, drills):
             path = self.steps.filename(folder, name, step)
             lines.append(os.path.basename(path) + ("   (replaces the existing file)"
                                                    if os.path.exists(path) else ""))
