@@ -130,9 +130,10 @@ class DblSidedTool(FlatCAMTool):
             "When picking is turned off (click \"Pick on Plot\" again), or "
             "the alignment drill is created, move every Gerber, Excellon "
             "and Geometry object so that the "
-            "first alignment hole is at X0 Y0. Zero the machine on that "
-            "hole's pin. CNC jobs can't be moved: generate them again "
-            "afterwards."
+            "first alignment hole is at X0 Y0. The drill file drills the "
+            "alignment holes first and sets the machine's X0 Y0 itself: start "
+            "it with the bit over the first alignment hole. CNC jobs can't be "
+            "moved: generate them again afterwards."
         )
         form_layout.addRow("", self.origin_cb)
 
@@ -369,13 +370,43 @@ class DblSidedTool(FlatCAMTool):
                                  "Double-Sided PCB Tool. Drilled to the usual depth.")
             return {}
         depth = -abs(float(depth))
-        holes = self.typed_holes() if self.alignment_holes.text().strip() else []
-        result = {}
-        for drill in drills:
-            x, y = drill["point"].x, drill["point"].y
-            if any(abs(x - hx) < 1e-3 and abs(y - hy) < 1e-3 for hx, hy in holes):
-                result[(round(x, 4), round(y, 4))] = depth
+        return {hole: depth for hole in self.index_holes(drills)}
+
+    def index_holes(self, drills):
+        """
+        The index holes among ``drills`` (Excellon drills, {"point": Point,
+        ...}), [(x, y) rounded to 4 decimals, ...], in the order of the
+        alignment holes in the form. A drill within 0.001 of one counts.
+        """
+        result = []
+        for hx, hy in self.typed_holes():
+            for drill in drills:
+                x, y = drill["point"].x, drill["point"].y
+                key = (round(x, 4), round(y, 4))
+                if abs(x - hx) < 1e-3 and abs(y - hy) < 1e-3 and key not in result:
+                    result.append(key)
         return result
+
+    def job_sets_origin(self, index_holes):
+        """
+        Whether a drilling job with ``index_holes`` (see index_holes()) is to
+        start by setting the machine's X0 Y0: if it drills alignment hole 1,
+        and that is X0 Y0 of the project. Says where to start it from.
+        """
+        holes = self.typed_holes()
+        if not holes or not index_holes:
+            return False
+        x, y = holes[0]
+        if not any(abs(x - ix) < 2e-3 and abs(y - iy) < 2e-3 for ix, iy in index_holes):
+            return False  # Hole 1 is not in this job
+        if abs(x) > 1e-3 or abs(y) > 1e-3:
+            self.app.inform.emit("[warning] The drill file does not set X0 Y0: \"Set origin at first "
+                                 "hole\" is not ticked in the Double-Sided PCB Tool. Set it on the "
+                                 "machine yourself.")
+            return False
+        self.app.inform.emit("The index holes are drilled first. Start the drill file with the bit "
+                             "over index hole 1: the file sets X0 Y0 there.")
+        return True
 
     def choose_bottom_layer(self):
         """
@@ -815,7 +846,8 @@ class DblSidedTool(FlatCAMTool):
 
     PICK_REMINDER = ("Reminder: when the holes are picked, click \"Pick on Plot\" again to turn "
                      "picking off. That sets X0 Y0 at the first hole picked, so the drilling, "
-                     "top and bottom jobs all share it. Zero the machine on that hole.")
+                     "top and bottom jobs all share it. Start the drill file with the bit over "
+                     "that hole: the file sets the machine's X0 Y0 there.")
 
     def show_picked(self):
         """Marks and numbers the picked holes on the plot."""

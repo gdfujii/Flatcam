@@ -284,6 +284,28 @@ time, lifting to travel height to clear the chips and coming back down
 quickly to 0.2 mm above the bottom. The pecks are written as plain moves,
 since GRBL has no G83 cycle. Generate the drill job after picking the holes.
 
+**Index holes first, and the drill file sets X0 Y0.** A drill file's CNC job
+that has alignment holes drills them before all others, hole 1 first; their
+drill bit is the first one fitted. If it drills alignment hole 1, and that is
+the project's X0 Y0 (**Set origin at first hole**), the file starts with
+
+    G54
+    G10 L20 P1 X0 Y0
+
+which makes the spot the bit is over X0 Y0. So **start the drill file with
+the bit over where index hole 1 goes**; X and Y need no zeroing. Everything
+after it, in the drill file and in the top and bottom milling files, is
+relative to that X0 Y0, which the controller remembers. Z0 is not changed.
+
+- **Before running the file again, send the machine back to X0 Y0.** The
+  file ends there, but if it was stopped part way, starting it again where
+  the bit happens to be would move X0 Y0 to that spot.
+- Saved as one file per drill bit, only the first file sets X0 Y0.
+- Index holes of different sizes take a bit each: each bit drills its
+  index holes and then its other holes before the next bit.
+- With "Set origin at first hole" unticked, the file does not set X0 Y0,
+  and a warning says so.
+
 ### Fixes
 
 - **Double-sided boards: X0 Y0 always at alignment hole 1.** The origin
@@ -450,10 +472,10 @@ marks that line for the Double-Sided tool.
 
 ### 5. Side 1: top, copper facing up
 
-1. Clamp the blank. Set **X0 Y0** at the board's origin: with "Set origin
-   at first hole" (and picking turned off, step 4), that is where the first
-   alignment hole goes. Set **Z0**
-   on the copper.
+1. Clamp the blank. Jog the bit over the spot where the first alignment
+   hole goes, with room for the whole board from there. The drill file sets
+   **X0 Y0** at that spot when it starts (with "Set origin at first hole",
+   and picking turned off, step 4). Set **Z0** on the copper.
 2. **Alignment holes:** select "Alignment Drills", tick all tools, and
    click **Generate** under Create CNC Job. They must go through the board
    into the spoilboard so the pins can sit in them: tick **Drill index
@@ -461,7 +483,9 @@ marks that line for the Double-Sided tool.
    also deepens index holes that are holes of the board's own drill file.
    Export the G-code and run it.
 3. **Through holes:** select "Joined drills", tick all tools, generate,
-   export and run. At each pause (`M0`), fit the bit the job asks for and
+   export and run. If its holes include alignment hole 1, it sets X0 Y0
+   again when it starts, so start it from X0 Y0, where the last file ended:
+   don't jog X or Y first. At each pause (`M0`), fit the bit the job asks for and
    **set Z0 on the copper again** before resuming.
 4. **Top copper:** select the top Gerber and click **Generate Geometry**
    under Isolation Routing. Select the new "…_iso" object, click

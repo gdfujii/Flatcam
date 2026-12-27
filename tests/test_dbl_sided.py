@@ -672,9 +672,10 @@ class DeeperIndexHolesTestCase(unittest.TestCase):
         blocks, current, key = {}, None, None
         for line in gcode.splitlines():
             line = line.replace(" ", "")
-            if line.startswith("T") and current == []:
-                del blocks[key]  # X0 Y0 for a tool change, not a hole
-                current = None
+            if line.startswith("T"):
+                if current == []:
+                    del blocks[key]  # X0 Y0 for a tool change, not a hole
+                current = None  # Nor the moves after it, if hole 1 was drilled at X0 Y0
             elif line.startswith("G00X"):
                 x, y = (float(v) for v in line[4:].split("Y"))
                 key = (round(x, 4), round(y, 4))

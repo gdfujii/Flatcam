@@ -3216,7 +3216,7 @@ class CNCjob(Geometry):
 
     def generate_from_excellon_by_tool(self, exobj, tools="all",
                                        toolchange=False, toolchangez=0.1, tool_params=None,
-                                       hole_depths=None):
+                                       hole_depths=None, index_holes=None, set_origin=False):
         """
         Creates gcode for this object from an Excellon object
         for the specified tools.
@@ -3240,6 +3240,13 @@ class CNCjob(Geometry):
             PECK_RATIO times the drill diameter are peck drilled (see
             drill_hole_gcode()).
         :type hole_depths: dict
+        :param index_holes: Optional holes to drill first, [(x, y) rounded to
+            4 decimals, ...] in order: the tools that drill them come before
+            the others, and drill them before their other holes.
+        :type index_holes: list
+        :param set_origin: Start by making the machine's position X0 Y0 (see
+            origin_gcode()).
+        :type set_origin: bool
         :return: None
         :rtype: None
         """
@@ -3276,6 +3283,17 @@ class CNCjob(Geometry):
                 except KeyError:
                     points[drill['tool']] = [drill['point']]
 
+        # Index holes first
+        if index_holes:
+            order = {hole: n for n, hole in enumerate(index_holes)}
+
+            def rank(point):
+                return order.get((round(point.x, 4), round(point.y, 4)), len(order))
+
+            for tool in points:
+                points[tool].sort(key=rank)  # Stable: the other holes keep their order
+            tools = sorted(tools, key=lambda tl: rank(points[tl][0]) if tl in points else len(order))
+
         # log.debug("Found %d drills." % len(points))
         self.gcode = []
 
@@ -3302,6 +3320,11 @@ class CNCjob(Geometry):
                 # speed (see spindle_gcode()), not another bit's
                 spindlespeed = params["spindlespeed"] if "spindlespeed" in params else self.spindlespeed
                 gcode = ""
+
+                # Before any X or Y move. Part of the first tool only, so that
+                # of the files saved one per tool, only the first sets X0 Y0
+                if set_origin and not sections:
+                    gcode += self.origin_gcode()
 
                 # Tool change sequence (optional)
                 if toolchange:
@@ -3369,6 +3392,15 @@ class CNCjob(Geometry):
         """G-code to set up a job: units, absolute coordinates, feed per minute, feed rate."""
         return "%s\n%s\n%s\n\nG01 F%.2f\n\n" % (self.unitcode[self.units.upper()], self.absolutecode,
                                                self.feedminutecode, self.feedrate)
+
+    @staticmethod
+    def origin_gcode():
+        """
+        G-code to make the machine's present position X0 Y0 of the G54 work
+        coordinates, which the controller keeps for the files run afterwards.
+        Nothing moves, and Z0 stays as it is.
+        """
+        return "G54\nG10 L20 P1 X0 Y0\n"
 
     def spindle_speed(self, spindlespeed):
         """``spindlespeed``, or the default speed if it is None (None if there is neither)."""
@@ -3651,6 +3683,10 @@ class CNCjob(Geometry):
             ## Units
             if 'G' in gobj and (gobj['G'] == 20.0 or gobj['G'] == 21.0):
                 self.units = {20.0: "IN", 21.0: "MM"}[gobj['G']]
+                continue
+
+            ## Work coordinates (see origin_gcode()): not a move
+            if gobj.get('G') in (10.0, 54.0):
                 continue
 
             ## Changing height

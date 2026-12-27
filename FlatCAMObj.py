@@ -1148,6 +1148,15 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
             # numbering the bits from 1 by size.
             plan, warnings = self.drill_bit_plan(drilling, tools)
             bits = sorted({b["id"]: b for b in plan.values()}.values(), key=lambda b: b["dia"])
+            if dblsided is not None:
+                # The bits for the index holes first, in the holes' order
+                planned = [d for d in self.drills if d["tool"] in plan]
+                first_bits = []
+                for hole in dblsided.index_holes(planned):
+                    first_bits += [plan[d["tool"]]["id"] for d in planned
+                                   if (round(d["point"].x, 4), round(d["point"].y, 4)) == hole]
+                bits.sort(key=lambda b: first_bits.index(b["id"]) if b["id"] in first_bits
+                          else len(first_bits))
             slot = {b["id"]: str(n) for n, b in enumerate(bits, 1)}
             source = SimpleNamespace(
                 tools={slot[b["id"]]: {"C": b["dia"]} for b in bits},
@@ -1169,10 +1178,16 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                     self.tools[t]["C"], ToolLibrary.DRILL_POINT_ANGLE)} for t in tools}
         speed_warning = self.app.tool_library.no_speed_warning(no_speed)
 
-        # Index holes of the Double-Sided PCB Tool drilled deeper, if asked
+        # Index holes of the Double-Sided PCB Tool: drilled first, with X0 Y0
+        # set at the first one, and deeper if asked
         hole_depths = None
+        index_holes = []
+        set_origin = False
         if dblsided is not None:
-            hole_depths = dblsided.index_hole_depths(source.drills)
+            selected = [d for d in source.drills if d["tool"] in tools]
+            hole_depths = dblsided.index_hole_depths(selected)
+            index_holes = dblsided.index_holes(selected)
+            set_origin = dblsided.job_sets_origin(index_holes)
         if hole_depths:
             depth = next(iter(hole_depths.values()))
             index_dias = sorted({source.tools[d["tool"]]["C"] for d in source.drills
@@ -1193,6 +1208,9 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
             job_obj.feedrate = self.options["feedrate"]
             job_obj.spindlespeed = self.options["spindlespeed"]
             set_job_end(job_obj, self.app.tool_library.end_settings(self.units))
+            if set_origin:
+                # Ends where it must be started from, so it can be run again
+                job_obj.return_to_origin = True
             if drilling is not None:
                 first = tool_params[tools[0]]
                 job_obj.z_cut = drilling["cutz"]
@@ -1222,7 +1240,13 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                                                    toolchange=toolchange,
                                                    toolchangez=self.options["toolchangez"],
                                                    tool_params=tool_params,
-                                                   hole_depths=hole_depths)
+                                                   hole_depths=hole_depths,
+                                                   index_holes=index_holes,
+                                                   set_origin=set_origin)
+            # Listed in the order they are used
+            used = [section["tool"] for section in job_obj.gcode_parts["tools"]]
+            job_obj.job_info["tools"].sort(key=lambda tl: used.index(tl["tool"]))
+            job_obj.job_info["sets_origin"] = set_origin
 
             app_obj.progress.emit(50)
             job_obj.gcode_parse()
@@ -1433,6 +1457,8 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             lines.append("Bottom side: mirrored %s" % (
                 "left to right about X = %.4f" % px if axis == "Y"
                 else "top to bottom about Y = %.4f" % py))
+        if info.get("sets_origin") and (part is None or part[0] == 1):
+            lines.append("START WITH THE BIT OVER INDEX HOLE 1: this file sets X0 Y0 there")
         lines.append("Units: %s" % units)
         now = datetime.datetime.now()
         lines.append("Created on %s, %d %s" % (now.strftime("%A"), now.day,
@@ -1593,6 +1619,10 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
                 note = "Absolute coordinates"
             elif c == "G94":
                 note = "Feed rates in %s per minute" % u
+            elif c == "G54":
+                note = "Work coordinates G54"
+            elif g == 10:
+                note = "Set X0 Y0 here, over index hole 1"
             elif m == 5:
                 note = "Spindle off"
             elif m == 3:
