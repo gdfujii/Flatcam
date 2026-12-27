@@ -68,6 +68,11 @@ class FlatCAMGUI(QtWidgets.QMainWindow):
         self.menufileexportexc = QtGui.QAction(QtGui.QIcon('share/folder16.png'), 'Export E&xcellon ...', self)
         self.menufile.addAction(self.menufileexportexc)
 
+        # Generate and export every job of the board
+        self.menufileexportall = QtGui.QAction(QtGui.QIcon('share/cnc16.png'),
+                                               'Generate and Export &All G-Code ...', self)
+        self.menufile.addAction(self.menufileexportall)
+
         # Separator
         self.menufile.addSeparator()
 

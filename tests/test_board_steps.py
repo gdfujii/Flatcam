@@ -1,0 +1,169 @@
+"""
+File -> Generate and Export All G-Code: the numbered files of a board.
+"""
+
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+
+from PyQt6 import QtWidgets
+
+import BoardSteps
+from FlatCAMApp import App
+
+
+class BoardStepsTestCase(unittest.TestCase):
+
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+        self.fc = App(user_defaults=False)
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname='Axis - Top Copper.gbr')
+        self.fc.open_gerber('tests/gerber_files/simple1.gbr', outname='Axis - Bottom Copper.gbr')
+        self.fc.open_excellon('tests/excellon_files/case1.drl')
+        self.top, self.bottom, self.drills = self.fc.collection.get_list()
+        self.tool = self.fc.dblsidedtool
+        self.tool.run()
+        self.steps = BoardSteps.BoardSteps(self.fc)
+        # Index holes among the largest, on one vertical line; the size has others
+        self.size = max(t["C"] for t in self.drills.tools.values())
+        same = [(d["point"].x, d["point"].y) for d in self.drills.drills
+                if self.drills.tools[d["tool"]]["C"] == self.size]
+        self.first, self.second = next((a, b) for a in same for b in same
+                                       if a[0] == b[0] and a[1] < b[1])
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def pick(self, *holes):
+        self.tool.alignment_holes.setText(", ".join("(%.4f, %.4f)" % h for h in holes))
+
+    def run_steps(self, **choices):
+        top, bottom = self.steps.guess_copper()
+        args = dict(folder=self.dir, name="Axis", top=top, bottom=bottom)
+        args.update(choices)
+        self.files, self.warnings = self.steps.run(**args)
+        texts = {}
+        for path in self.files:
+            with open(path) as f:
+                texts[os.path.basename(path)] = f.read()
+        return texts
+
+    @staticmethod
+    def holes(text):
+        return [(float(x), float(y)) for x, y in
+                re.findall(r"G00 X(-?[\d.]+) Y(-?[\d.]+).*\n(?=G01 Z-)", text)]
+
+    def test_numbered_files_of_a_double_sided_board(self):
+        self.pick(self.first, self.second)
+        texts = self.run_steps()
+        self.assertEqual(list(texts), ["Axis - 0 Index Drill.nc", "Axis - 1 Drill.nc",
+                                       "Axis - 2 Top.nc", "Axis - 3 Bottom.nc"])
+        index, drill, top, bottom = texts.values()
+
+        # The index holes are in step 0 only, and every hole is drilled once
+        pins = [(0.0, 0.0), (0.0, round(self.second[1] - self.first[1], 4))]
+        self.assertEqual(self.holes(index), pins)
+        others = self.holes(drill)
+        self.assertFalse(set(pins) & set(others))
+        drilled = pins + others
+        self.assertEqual(len(drilled), len(self.drills.drills))
+        for drill_hole in self.drills.drills:
+            x, y = drill_hole["point"].x, drill_hole["point"].y
+            self.assertEqual(sum(abs(x - hx) < 1e-3 and abs(y - hy) < 1e-3 for hx, hy in drilled), 1)
+
+        # Only step 0 sets X0 Y0; only the bottom is mirrored
+        self.assertEqual([t.count("G10 L20 P1 X0 Y0") for t in texts.values()], [1, 0, 0, 0])
+        self.assertEqual(["Bottom side: mirrored" in t for t in texts.values()], [False] * 3 + [True])
+
+    def test_the_bit_still_fitted_is_used_first_without_a_pause(self):
+        self.pick(self.first, self.second)
+        index, drill = list(self.run_steps().values())[:2]
+        self.assertEqual(index.count("\nM0 "), 1)
+        bits = [t["name"] for t in self.fc.collection.get_by_name("Axis - 1 Drill").job_info["tools"]]
+        self.assertIn("Fit T1 " + bits[0], index)
+        self.assertIn("START WITH %s STILL FITTED" % bits[0], drill)
+        self.assertEqual(drill.count("\nM0 "), len(bits) - 1)
+        before = drill[:drill.index("G01 Z-")]  # Up to the first hole
+        self.assertNotIn("M0 ", before)
+        self.assertNotIn("M6", before)
+        self.assertIn("M03 S", before)
+
+    def test_no_other_holes_of_that_size(self):
+        # Every size drilled with the 1.2 mm bit
+        big = [d for d in self.drills.drills if self.drills.tools[d["tool"]]["C"] > 1.1 / 25.4]
+        keep = [d for d in big if (d["point"].x, d["point"].y) in (self.first, self.second)]
+        self.drills.drills = [d for d in self.drills.drills if d not in big] + keep
+        self.pick(self.first, self.second)
+        drill = self.run_steps()["Axis - 1 Drill.nc"]
+        self.assertNotIn("STILL FITTED", drill)
+        self.assertIn("M0 (Fit T1", drill[:drill.index("G01 Z-")])
+
+    def test_without_the_tool_tabs_bits(self):
+        self.fc.tool_library.drilling_cb.setChecked(False)
+        self.pick(self.first, self.second)
+        drill = self.run_steps()["Axis - 1 Drill.nc"]
+        self.assertIn("STILL FITTED", drill)
+        self.assertNotIn("M0 ", drill[:drill.index("G01 Z-")])
+        self.assertEqual(drill.count("\nM0 "), len(self.drills.tools) - 1)  # Every other size
+
+    def test_mirror_images_are_index_holes_too_and_as_deep(self):
+        # Not in line: a pin also needs the mirror image of hole 2
+        other = next((d["point"].x, d["point"].y) for d in self.drills.drills
+                     if abs(d["point"].x - self.first[0]) > 0.1 and abs(d["point"].y - self.first[1]) > 0.1)
+        self.pick(self.first, other)
+        self.tool.index_deeper_cb.setChecked(True)
+        self.tool.index_depth.set_value(0.2)
+        self.fc.tool_library.point_cb.setChecked(False)
+        index = self.run_steps()["Axis - 0 Index Drill.nc"]
+        self.assertEqual(len(self.holes(index)), 3)
+        self.assertEqual(index.count("G01 Z-0.2000"), 3)
+
+    def test_alignment_drills_object_is_not_drilled_as_board_holes(self):
+        self.tool.drill_dia.set_value(0.05)
+        self.pick(self.first, self.second)
+        self.tool.on_create_alignment_holes()
+        self.assertEqual(self.steps.drill_files(), [self.drills])
+        self.assertEqual(len(self.holes(self.run_steps()["Axis - 1 Drill.nc"])), len(self.drills.drills) - 2)
+
+    def test_run_again_replaces_its_own_objects_only(self):
+        self.pick(self.first, self.second)
+        first = self.run_steps()
+        names = self.fc.collection.get_names()
+        second = self.run_steps()
+        self.assertEqual(self.fc.collection.get_names(), names)
+
+        def commands(texts):
+            return [t[t.index("G20"):] for t in texts.values()]
+        self.assertEqual(commands(first), commands(second))
+
+    def test_single_sided_without_index_holes(self):
+        self.assertEqual(list(self.run_steps(bottom=None)), ["Axis - 1 Drill.nc", "Axis - 2 Top.nc"])
+
+    def test_nothing_is_saved_if_a_step_cannot_be_made(self):
+        with self.assertRaises(BoardSteps.StepsError):  # Bottom, but no mirror axis
+            self.run_steps()
+        self.assertEqual(os.listdir(self.dir), [])
+        # Index holes that are not holes of the board, of unknown size
+        self.pick((-1.0, 0.0), (-1.0, 1.0))
+        self.tool.drill_dia.setText("")
+        with self.assertRaises(BoardSteps.StepsError):
+            self.run_steps()
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_dialog(self):
+        self.pick(self.first, self.second)
+        open(os.path.join(self.dir, "Axis - 2 Top.nc"), "w").close()
+        dialog = BoardSteps.StepsDialog(self.steps, self.dir)
+        self.assertEqual(dialog.choices(), (self.dir, "Axis", self.top, self.bottom))
+        self.assertEqual(dialog.files_label.text().split("\n"), [
+            "Axis - 0 Index Drill.nc", "Axis - 1 Drill.nc",
+            "Axis - 2 Top.nc   (replaces the existing file)", "Axis - 3 Bottom.nc"])
+        self.assertTrue(dialog.ok.isEnabled())
+        dialog.top_combo.setCurrentIndex(dialog.bottom_combo.currentIndex())
+        self.assertFalse(dialog.ok.isEnabled())
+
+
+if __name__ == "__main__":
+    unittest.main()

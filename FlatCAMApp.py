@@ -40,6 +40,7 @@ from ToolMeasurement import Measurement
 from ToolDblSided import DblSidedTool
 from ToolTransform import ToolTransform
 import ToolLibrary
+import BoardSteps
 import tclCommands
 
 from camlib import *
@@ -531,6 +532,7 @@ class App(QtCore.QObject):
         self.ui.menufileimportsvg.triggered.connect(self.on_file_importsvg)
         self.ui.menufileexportsvg.triggered.connect(self.on_file_exportsvg)
         self.ui.menufileexportexc.triggered.connect(self.on_file_exportexcellon)
+        self.ui.menufileexportall.triggered.connect(self.on_file_exportall)
         self.ui.menufilesaveproject.triggered.connect(self.on_file_saveproject)
         self.ui.menufilesaveprojectas.triggered.connect(self.on_file_saveprojectas)
         self.ui.menufilesaveprojectcopy.triggered.connect(lambda: self.on_file_saveprojectas(make_copy=True))
@@ -1978,6 +1980,21 @@ class App(QtCore.QObject):
         self.file_opened.emit("excellon", filename)
         self.inform.emit("Excellon exported to: %s (%d holes, %d tools)" % (
             filename, len(obj.drills), len(obj.tools)))
+
+    def on_file_exportall(self):
+        """Callback for File->Generate and Export All G-Code."""
+        self.report_usage("on_file_exportall")
+        BoardSteps.show(self)
+
+    def delete_object(self, obj):
+        """Takes ``obj`` out of the project and off the plot."""
+        self.collection.set_all_inactive()
+        self.setup_component_editor()
+        if obj.options["plot"] and obj.axes in self.plotcanvas.figure.axes:
+            self.plotcanvas.figure.delaxes(obj.axes)
+        row = self.collection.object_list.index(obj)
+        self.collection.object_list.pop(row)
+        self.collection.model.removeRow(row)
 
     def on_file_exportsvg(self):
         """

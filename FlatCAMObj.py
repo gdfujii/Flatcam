@@ -1132,16 +1132,35 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
             self.app.inform.emit("Please select one or more tools from the list and try again.")
             return
 
-        job_name = self.options["name"] + "_cnc"
+        self.generate_cncjob(tools, self.options["name"] + "_cnc")
 
+    def generate_cncjob(self, tools, job_name, use_thread=True, index_step=False,
+                        fitted_dia=None, toolchange=None):
+        """
+        Creates a CNC job drilling the holes of ``tools``.
+
+        :param tools: Excellon tool names.
+        :param job_name: Name of the new object.
+        :param use_thread: Work in the background.
+        :param index_step: These are all index holes (alignment holes and
+            their mirror images): the index hole depth is for all of them.
+        :param fitted_dia: Diameter of the drill bit still fitted from the
+            file run before: used first, without a bit change, if any of
+            the holes take it.
+        :param toolchange: Pause for each bit (default: the object's option;
+            always with the Tool tab's bits).
+        :return: The CNC job, or None if made in the background.
+        """
         # On a double-sided board: the origin at alignment hole 1 first
         dblsided = getattr(self.app, "dblsidedtool", None)
         if dblsided is not None:
             dblsided.prepare_job(self)
 
         source = self
-        toolchange = self.options["toolchange"]
+        if toolchange is None:
+            toolchange = self.options["toolchange"]
         tool_params = None
+        fitted = None
         drilling = self.app.tool_library.drilling_settings(self.units)
         if drilling is not None:
             # Regroup the holes by the drill bit from the Tool tab that will make them,
@@ -1157,6 +1176,11 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                                    if (round(d["point"].x, 4), round(d["point"].y, 4)) == hole]
                 bits.sort(key=lambda b: first_bits.index(b["id"]) if b["id"] in first_bits
                           else len(first_bits))
+            if fitted_dia is not None:
+                in_spindle = ToolLibrary.ToolLibrary.match_drill_bit(fitted_dia, drilling["bits"])["id"]
+                bits.sort(key=lambda b: b["id"] != in_spindle)
+                if bits[0]["id"] == in_spindle:
+                    fitted = "1"
             slot = {b["id"]: str(n) for n, b in enumerate(bits, 1)}
             source = SimpleNamespace(
                 tools={slot[b["id"]]: {"C": b["dia"]} for b in bits},
@@ -1171,6 +1195,8 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
             no_speed = [b["name"] for b in bits if b["spindlespeed"] is None]
         else:
             no_speed = [] if self.options["spindlespeed"] is not None else [self.options["name"]]
+            if fitted_dia is not None:
+                fitted = next((t for t in tools if abs(self.tools[t]["C"] - fitted_dia) < 1e-4), None)
             if self.app.tool_library.point_compensation():
                 # Not drilling with the Tool tab's bits: deeper by the point
                 # of a usual (118 degree) bit the size of each hole
@@ -1185,7 +1211,7 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
         set_origin = False
         if dblsided is not None:
             selected = [d for d in source.drills if d["tool"] in tools]
-            hole_depths = dblsided.index_hole_depths(selected)
+            hole_depths = dblsided.index_hole_depths(selected, every=index_step)
             index_holes = dblsided.index_holes(selected)
             set_origin = dblsided.job_sets_origin(index_holes)
         if hole_depths:
@@ -1217,6 +1243,8 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                 job_obj.feedrate = first["feedrate"]
                 # Each bit's own speed, from the Tool tab (the default if it has none)
                 job_obj.spindlespeed = first["spindlespeed"]
+            if index_step and hole_depths:
+                job_obj.z_cut = next(iter(hole_depths.values()))  # Of every hole
             # There could be more than one drill size...
             # job_obj.tooldia =   # TODO: duplicate variable!
             # job_obj.options["tooldia"] =
@@ -1242,11 +1270,15 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
                                                    tool_params=tool_params,
                                                    hole_depths=hole_depths,
                                                    index_holes=index_holes,
-                                                   set_origin=set_origin)
+                                                   set_origin=set_origin,
+                                                   fitted=fitted)
             # Listed in the order they are used
             used = [section["tool"] for section in job_obj.gcode_parts["tools"]]
             job_obj.job_info["tools"].sort(key=lambda tl: used.index(tl["tool"]))
             job_obj.job_info["sets_origin"] = set_origin
+            if fitted is not None:
+                first = job_obj.job_info["tools"][0]
+                job_obj.job_info["fitted"] = first["name"] or "drill dia %.4g" % first["dia"]
 
             app_obj.progress.emit(50)
             job_obj.gcode_parse()
@@ -1258,10 +1290,14 @@ class FlatCAMExcellon(FlatCAMObj, Excellon):
 
         # To be run in separate thread
         def job_thread(app_obj):
-            app_obj.new_object("cncjob", job_name, job_init)
+            job = app_obj.new_object("cncjob", job_name, job_init)
             if speed_warning:
                 app_obj.inform.emit(speed_warning)  # Last, so it stays in the status bar
             app_obj.progress.emit(100)
+            return job
+
+        if not use_thread:
+            return job_thread(self.app)
 
         # Create promise for the new name.
         self.app.collection.promise(job_name)
@@ -1459,6 +1495,9 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
                 else "top to bottom about Y = %.4f" % py))
         if info.get("sets_origin") and (part is None or part[0] == 1):
             lines.append("START WITH THE BIT OVER INDEX HOLE 1: this file sets X0 Y0 there")
+        if info.get("fitted") and (part is None or part[0] == 1):
+            lines.append("START WITH %s STILL FITTED: no pause to change it, X0 Y0 and Z0 unchanged"
+                         % info["fitted"])
         lines.append("Units: %s" % units)
         now = datetime.datetime.now()
         lines.append("Created on %s, %d %s" % (now.strftime("%A"), now.day,
@@ -2263,11 +2302,12 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
             # Send to worker
             self.app.worker_task.emit({'fcn': job_thread, 'params': [self.app]})
         else:
-            self.app.new_object("cncjob", outname, job_init)
+            job = self.app.new_object("cncjob", outname, job_init)
             if mirror is not None:
                 self.app.inform.emit(mirror[2])
             if speed_warning:
                 self.app.inform.emit(speed_warning)
+            return job
 
     def on_plot_cb_click(self, *args):  # TODO: args not needed
         if self.muted_ui:

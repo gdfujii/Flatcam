@@ -3216,7 +3216,8 @@ class CNCjob(Geometry):
 
     def generate_from_excellon_by_tool(self, exobj, tools="all",
                                        toolchange=False, toolchangez=0.1, tool_params=None,
-                                       hole_depths=None, index_holes=None, set_origin=False):
+                                       hole_depths=None, index_holes=None, set_origin=False,
+                                       fitted=None):
         """
         Creates gcode for this object from an Excellon object
         for the specified tools.
@@ -3247,6 +3248,9 @@ class CNCjob(Geometry):
         :param set_origin: Start by making the machine's position X0 Y0 (see
             origin_gcode()).
         :type set_origin: bool
+        :param fitted: Optional name of the tool still in the spindle from the
+            file run before. It is used first, without a tool change.
+        :type fitted: str
         :return: None
         :rtype: None
         """
@@ -3294,6 +3298,9 @@ class CNCjob(Geometry):
                 points[tool].sort(key=rank)  # Stable: the other holes keep their order
             tools = sorted(tools, key=lambda tl: rank(points[tl][0]) if tl in points else len(order))
 
+        if fitted in points:
+            tools = [fitted] + [tl for tl in tools if tl != fitted]
+
         # log.debug("Found %d drills." % len(points))
         self.gcode = []
 
@@ -3327,7 +3334,13 @@ class CNCjob(Geometry):
                     gcode += self.origin_gcode()
 
                 # Tool change sequence (optional)
-                if toolchange:
+                if toolchange and tool == fitted:
+                    name = params.get("name") or "Drill dia %.4f" % exobj.tools[tool]["C"]
+                    gcode += "(MSG, %s still fitted from the last file)\n" % gcode_comment_text(name)[:30]
+                    gcode += "G00 Z%.4f\n" % toolchangez
+                    gcode += self.spindle_gcode(spindlespeed)
+                    gcode += "G00 Z%.4f\n" % self.z_move
+                elif toolchange:
                     gcode += self.toolchange_gcode(int(tool), exobj.tools[tool]["C"], toolchangez,
                                                    spindlespeed, name=params.get("name"))
 

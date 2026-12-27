@@ -306,6 +306,33 @@ relative to that X0 Y0, which the controller remembers. Z0 is not changed.
 - With "Set origin at first hole" unticked, the file does not set X0 Y0,
   and a warning says so.
 
+**File → Generate and Export All G-Code…** makes every job of the board
+with the default settings and the Tool tab's tools, and saves them as files
+numbered in the order to run them:
+
+| File | Makes |
+|---|---|
+| `Board - 0 Index Drill.nc` | The index (alignment) holes, and nothing else. Sets X0 Y0 at hole 1. |
+| `Board - 1 Drill.nc` | All other holes. |
+| `Board - 2 Top.nc` | Isolation of the top copper. |
+| `Board - 3 Bottom.nc` | Isolation of the bottom copper, mirrored. |
+
+A dialog shows which copper is which, the board name, the folder, and the
+files, saying which ones replace an existing file.
+
+- **The index holes are drilled in step 0 only**, with any mirror images a
+  pin needs. They are left out of step 1.
+- **No needless bit change.** If other holes take the same bit as the index
+  holes, step 1 drills them first, without a pause: **leave the bit from
+  step 0 in the spindle, and Z0 as it is**. The top of the file says so.
+  Otherwise step 1 starts with a bit change as usual.
+- An index hole that is a hole of the board is drilled that size; otherwise
+  it is Drill diam. in the Double-Sided PCB Tool.
+- Settings changed on an object's own Selected tab are not used. The jobs
+  are added to the project; running it again replaces them, and nothing else.
+- Nothing is saved unless every step could be made. The board outline is
+  not included.
+
 ### Fixes
 
 - **Double-sided boards: X0 Y0 always at alignment hole 1.** The origin

@@ -354,13 +354,14 @@ class DblSidedTool(FlatCAMTool):
             scale = 25.4 if self.units() == "IN" else 1.0
             self.app.defaults["dblsided_index_depth_mm"] = -abs(float(depth)) * scale
 
-    def index_hole_depths(self, drills):
+    def index_hole_depths(self, drills, every=False):
         """
         For a drilling job: the depth of each index hole among ``drills``
         (Excellon drills, {"point": Point, ...}), if "Drill index holes
         deeper" is ticked, as {(x, y) rounded to 4 decimals: z}. The index
         holes are the alignment holes in the form; a drill within 0.001 of
-        one counts. Empty if not ticked or none match.
+        one counts. Empty if not ticked or none match. With ``every``, all
+        the drills are index holes (mirror images included).
         """
         if not self.index_deeper_cb.isChecked():
             return {}
@@ -370,6 +371,8 @@ class DblSidedTool(FlatCAMTool):
                                  "Double-Sided PCB Tool. Drilled to the usual depth.")
             return {}
         depth = -abs(float(depth))
+        if every:
+            return {(round(d["point"].x, 4), round(d["point"].y, 4)): depth for d in drills}
         return {hole: depth for hole in self.index_holes(drills)}
 
     def index_holes(self, drills):
@@ -878,6 +881,46 @@ class DblSidedTool(FlatCAMTool):
             canvas.auto_adjust_axes()
         self.marker_axes = None
 
+    # Option of an Excellon object made here, of pin holes only
+    PINS_OPTION = "alignment_drills"
+
+    def is_alignment_drill(self, obj):
+        """Whether Excellon ``obj`` was made by "Create Alignment Drill" (by its name in older projects)."""
+        return bool(obj.options.get(self.PINS_OPTION)) or \
+            obj.options["name"].startswith("Alignment Drills")
+
+    def pin_holes(self, mirrored=True):
+        """
+        Where pins go: each alignment hole, then (if ``mirrored``) its mirror
+        image about the axis set in the form. A mirror image that is
+        another of the holes (as when holes 1 and 2 are in line) counts once.
+
+        :return: [((x, y), n)], n being the alignment hole (0, 1, ...) it is
+            or mirrors, or None (after saying so) if the axis is not set.
+        """
+        holes = self.typed_holes()
+        origin = self.mirror_origin() if mirrored else None
+        if mirrored and origin is None:
+            return None
+        result = []
+
+        def add(place, n, others):
+            if not any(self.same_place(place, other) for other in others):
+                result.append((place, n))
+
+        for n, (x, y) in enumerate(holes):
+            add((x, y), n, [p for p, _ in result])
+            if mirrored:
+                px, py = origin
+                image = (x, 2 * py - y) if self.mirror_axis.get_value() == "X" else (2 * px - x, y)
+                add(image, n, holes + [p for p, _ in result])
+        return result
+
+    def same_place(self, a, b):
+        """Whether two holes are the same one, within the in-line tolerance."""
+        tolerance = 1.5 * self.in_line_tolerance()
+        return abs(a[0] - b[0]) <= tolerance and abs(a[1] - b[1]) <= tolerance
+
     def on_create_alignment_holes(self):
         # Done picking, if picking (which applies the holes)
         was_picking = self.pick_button.isChecked()
@@ -894,34 +937,18 @@ class DblSidedTool(FlatCAMTool):
         # point read below are in the new coordinates
         if not was_picking:
             self.apply_holes()
-        holes = self.typed_holes()
-        axis = self.mirror_axis.get_value()
-        origin = self.mirror_origin()
-        if origin is None:
+        points = self.pin_holes()
+        if points is None:
             return
-        px, py = origin
-
-        xscale, yscale = {"X": (1.0, -1.0), "Y": (-1.0, 1.0)}[axis]
 
         dia = self.drill_dia.get_value()
         tools = {"1": {"C": dia}}
-        drills = []
-        seen = set()
-
-        for hole in holes:
-            point = Point(hole)
-            point_mirror = affinity.scale(point, xscale, yscale, origin=(px, py))
-            # A hole picked on each side of the axis would otherwise be
-            # drilled twice: once picked, once as the other's mirror image
-            for p in (point, point_mirror):
-                key = (round(p.x, 4), round(p.y, 4))
-                if key not in seen:
-                    seen.add(key)
-                    drills.append({"point": p, "tool": "1"})
+        drills = [{"point": Point(p), "tool": "1"} for p, _ in points]
 
         def obj_init(obj_inst, app_inst):
             obj_inst.tools = tools
             obj_inst.drills = drills
+            obj_inst.options[self.PINS_OPTION] = True
             obj_inst.create_geometry()
 
         self.app.new_object("excellon", "Alignment Drills", obj_init)
