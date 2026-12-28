@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from PyQt6 import QtWidgets
 
@@ -41,6 +42,18 @@ class OpenFilesTestCase(unittest.TestCase):
         x0, x1 = self.fc.plotcanvas.axes.get_xlim()
         self.assertLess(x0, gerber[0])
         self.assertGreater(x1, gerber[2])
+
+    def test_dialogs_filter_by_file_type(self):
+        for callback, dialog, extension in (
+                (self.fc.on_fileopenexcellon, "getOpenFileName", "*.drl"),
+                (self.fc.on_fileopengcode, "getOpenFileName", "*.nc"),
+                (self.fc.on_file_openproject, "getOpenFileName", "*.fc"),
+                (self.fc.on_file_saveprojectas, "getSaveFileName", "*.fc")):
+            with mock.patch.object(QtWidgets.QFileDialog, dialog, return_value=("", "")) as asked:
+                callback()
+            first, last = asked.call_args.kwargs["filter"].split(";;")
+            self.assertIn(extension, first)  # Shown to start with
+            self.assertIn("(*)", last)
 
 
 if __name__ == '__main__':

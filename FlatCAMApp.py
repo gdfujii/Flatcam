@@ -1847,6 +1847,10 @@ class App(QtCore.QObject):
             self.worker_task.emit({'fcn': self.open_gerber,
                                    'params': [filename]})
 
+    # File types shown when opening drill and G-code files
+    EXCELLON_FILTER = "Excellon drill files (*.drl *.xln *.exc *.drd *.ncd *.txt);;All files (*)"
+    GCODE_FILTER = "G-code files (*.nc *.gcode *.ngc *.cnc *.tap *.gc *.txt);;All files (*)"
+
     def on_fileopenexcellon(self):
         """
         File menu callback for opening an Excellon file.
@@ -1859,9 +1863,11 @@ class App(QtCore.QObject):
 
         try:
             filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Excellon",
-                                                         directory=self.get_last_folder())
+                                                                directory=self.get_last_folder(),
+                                                                filter=self.EXCELLON_FILTER)
         except TypeError:
-            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Excellon")
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Excellon",
+                                                                filter=self.EXCELLON_FILTER)
 
         # The Qt methods above will return a QString which can cause problems later.
         # So far json.dump() will fail to serialize it.
@@ -1886,9 +1892,11 @@ class App(QtCore.QObject):
 
         try:
             filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open G-Code",
-                                                         directory=self.get_last_folder())
+                                                                directory=self.get_last_folder(),
+                                                                filter=self.GCODE_FILTER)
         except TypeError:
-            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open G-Code")
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open G-Code",
+                                                                filter=self.GCODE_FILTER)
 
         # The Qt methods above will return a QString which can cause problems later.
         # So far json.dump() will fail to serialize it.

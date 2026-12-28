@@ -201,6 +201,9 @@ regenerate the isolation geometry, cutout and CNC jobs.
 - Editing the tool table keeps the row you edited in view.
 - **Double-click** an object in the **Project** tab (or press Enter on it)
   to select just that object and switch to its **Selected** tab.
+- **Open Excellon** lists drill files (`.drl`, `.xln`, `.exc`, `.drd`,
+  `.ncd`, `.txt`) and **Open G-Code** lists G-code files (`.nc`, `.gcode`,
+  `.ngc`, `.cnc`, `.tap`, `.gc`, `.txt`). Choose "All files" for others.
 - **Save Project As** offers `.fc` files and adds `.fc` to a name typed
   without an extension. **Open Project** lists `.fc` files. Cancelling
   the save dialog saves nothing.
