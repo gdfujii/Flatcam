@@ -1832,9 +1832,11 @@ class App(QtCore.QObject):
 
         try:
             filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Gerber",
-                                                         directory=self.get_last_folder())
+                                                                directory=self.get_last_folder(),
+                                                                filter=self.GERBER_FILTER)
         except TypeError:
-            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Gerber")
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Gerber",
+                                                                filter=self.GERBER_FILTER)
 
         # The Qt methods above will return a QString which can cause problems later.
         # So far json.dump() will fail to serialize it.
@@ -1847,7 +1849,9 @@ class App(QtCore.QObject):
             self.worker_task.emit({'fcn': self.open_gerber,
                                    'params': [filename]})
 
-    # File types shown when opening drill and G-code files
+    # File types shown when opening Gerber, drill and G-code files
+    GERBER_FILTER = ("Gerber files (*.gbr *.ger *.gtl *.gbl *.gts *.gbs *.gto *.gbo *.gtp *.gbp "
+                     "*.gko *.gm1 *.cmp *.sol *.top *.bot *.pho *.art);;All files (*)")
     EXCELLON_FILTER = "Excellon drill files (*.drl *.xln *.exc *.drd *.ncd *.txt);;All files (*)"
     GCODE_FILTER = "G-code files (*.nc *.gcode *.ngc *.cnc *.tap *.gc *.txt);;All files (*)"
 

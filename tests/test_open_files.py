@@ -45,6 +45,8 @@ class OpenFilesTestCase(unittest.TestCase):
 
     def test_dialogs_filter_by_file_type(self):
         for callback, dialog, extension in (
+                (self.fc.on_fileopengerber, "getOpenFileName", "*.gbr"),
+                (self.fc.dblsidedtool.on_open_bottom, "getOpenFileName", "*.gbr"),
                 (self.fc.on_fileopenexcellon, "getOpenFileName", "*.drl"),
                 (self.fc.on_fileopengcode, "getOpenFileName", "*.nc"),
                 (self.fc.on_file_openproject, "getOpenFileName", "*.fc"),

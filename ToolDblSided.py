@@ -691,9 +691,11 @@ class DblSidedTool(FlatCAMTool):
         """Opens the bottom copper Gerber and chooses it as the Bottom Layer."""
         try:
             filename, _ = QtWidgets.QFileDialog.getOpenFileName(
-                caption="Open Bottom Copper (Gerber)", directory=self.app.get_last_folder())
+                caption="Open Bottom Copper (Gerber)", directory=self.app.get_last_folder(),
+                filter=self.app.GERBER_FILTER)
         except TypeError:
-            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Bottom Copper (Gerber)")
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(caption="Open Bottom Copper (Gerber)",
+                                                                filter=self.app.GERBER_FILTER)
         filename = str(filename)
         if filename == "":
             self.app.inform.emit("Open cancelled.")
