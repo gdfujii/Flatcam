@@ -41,12 +41,11 @@ class RadioSet(QtWidgets.QWidget):
 
         self.group_toggle_fn = lambda: None
 
-    def on_toggle(self):
+    def on_toggle(self, checked):
+        # Not self.sender(): it can return another object altogether
         log.debug("Radio toggled")
-        radio = self.sender()
-        if radio.isChecked():
+        if checked:
             self.group_toggle_fn()
-        return
 
     def get_value(self):
         for choice in self.choices:
