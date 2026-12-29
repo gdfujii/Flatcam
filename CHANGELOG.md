@@ -328,6 +328,15 @@ file (Excellon object) in the project, tick the ones to drill: all are
 ticked to start with, and a hole in more than one of them is drilled once.
 "Alignment Drills" is not listed, since step 0 drills those holes.
 
+- **Dry run**: tick "Motor off, bit stays above the board by" (2 mm unless
+  changed) to try the job out in the air. The files make the same moves at
+  the same speeds, raised so that the lowest is that far above the board,
+  and never start the spindle. They are saved as `Board - 0 Index Drill DRY
+  RUN.nc` and so on, so they don't replace the real files. Z0 must still be
+  set on the copper, and again after fitting another bit: a longer bit
+  would otherwise hang lower. The pauses for bit changes are kept; resume
+  without changing the bit to go on with the one fitted. The index drill dry
+  run sets X0 Y0 like the real file.
 - **The index holes are drilled in step 0 only**, with any mirror images a
   pin needs. They are left out of step 1.
 - **No needless bit change.** If other holes take the same bit as the index

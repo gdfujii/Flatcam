@@ -142,6 +142,53 @@ def gcode_cut_extents(text):
             max(p[0] for p in points), max(p[1] for p in points))
 
 
+def gcode_dry_run(text, height, travel):
+    """
+    ``text`` as a rehearsal in the air: the same moves at the same feeds,
+    raised so that the lowest is at Z ``height``, and the spindle never
+    started (M03 and M04 become M05, and the wait after them is left out).
+
+    Heights above ``travel``, for tool changes and the job's end, are clear
+    of the board already, so they are raised only if needed to stay at or
+    above the raised travel height. Lines that do not move in work
+    coordinates (G10, G28, G30, G53, G92) are left as they are.
+    """
+    fixed = re.compile(r'G0*(10|28|30|53|92)(?![\d])')
+    z_word = re.compile(r'Z\s*(-?[\d.]+)')
+
+    def split(line):
+        """(command, comment) of a line."""
+        found = re.search(r'[(;]', line)
+        return (line[:found.start()], line[found.start():]) if found else (line, "")
+
+    lines = [split(line) for line in text.split("\n")]
+    heights = [float(z) for code, _ in lines if not fixed.search(code) for z in z_word.findall(code)]
+    lift = height - min(heights + [0.0])
+
+    def raised(match):
+        z = float(match.group(1))
+        return "Z%.4f" % (z + lift if z <= travel else max(z, travel + lift))
+
+    result = []
+    started = False  # The command before was a spindle start
+    for code, comment in lines:
+        if started and re.match(r'\s*G0*4(?![\d.])', code):
+            started = False
+            continue
+        if code.strip():
+            started = False
+        if re.search(r'M0*[34](?!\d)', code):
+            code = re.sub(r'M0*[34](?!\d)', "M05", re.sub(r'\s*S\s*[\d.]+', "", code))
+            comment = "(Dry run: spindle stays off)" if comment else ""
+            started = True
+        elif z_word.search(code) and not fixed.search(code):
+            code = z_word.sub(raised, code)
+            if z_word.search(comment):
+                comment = "(Dry run: lowest point, above the board)"
+        result.append(code + comment)
+    return "\n".join(result)
+
+
 def gcode_comment_text(text):
     """
     ``text`` made safe inside a one-line G-code comment: plain ASCII, on one

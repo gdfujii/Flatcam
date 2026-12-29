@@ -157,7 +157,7 @@ class BoardStepsTestCase(unittest.TestCase):
         self.pick(self.first, self.second)
         open(os.path.join(self.dir, "Axis - 2 Top.nc"), "w").close()
         dialog = BoardSteps.StepsDialog(self.steps, self.dir)
-        self.assertEqual(dialog.choices(), (self.dir, "Axis", self.top, self.bottom, [self.drills]))
+        self.assertEqual(dialog.choices(), (self.dir, "Axis", self.top, self.bottom, [self.drills], None))
         self.assertEqual(dialog.drill_boxes, [])  # One drill file: nothing to choose
         self.assertEqual(dialog.files_label.text().split("\n"), [
             "Axis - 0 Index Drill.nc", "Axis - 1 Drill.nc",
@@ -165,6 +165,44 @@ class BoardStepsTestCase(unittest.TestCase):
         self.assertTrue(dialog.ok.isEnabled())
         dialog.top_combo.setCurrentIndex(dialog.bottom_combo.currentIndex())
         self.assertFalse(dialog.ok.isEnabled())
+
+    def test_dry_run(self):
+        self.pick(self.first, self.second)
+        self.tool.index_deeper_cb.setChecked(True)  # Pecked, too
+        self.fc.options["cncjob_prepend"] = "G53 G0 Z-1\nM3 S900"
+        real = self.run_steps()
+        dry = self.run_steps(dry_run=2.0)
+        self.assertEqual(list(dry), [n.replace(".nc", " DRY RUN.nc") for n in real])
+        self.assertEqual(len(os.listdir(self.dir)), 8)  # The real files are still there
+
+        def code(text):
+            return [re.sub(r"\(.*?\)", "", l).strip() for l in text.split("\n")]
+
+        def moves(lines):
+            """The path in X and Y, with feeds and pauses, but not Z."""
+            return [l for l in lines if re.match(r"G0[0-3] X|F|G01 F|M0$|M6|T|G10|G54", l)]
+        for a, b in zip(real.values(), dry.values()):
+            a, b = code(a), code(b)
+            self.assertTrue(any(re.match("M0?3", l) for l in a))
+            self.assertFalse(any(re.search(r"M0?[34]\b|\bS\d", l) for l in b))
+            self.assertFalse(any(l.startswith("G4") for l in b))
+            self.assertEqual(moves(a), moves(b))
+            self.assertIn("G53 G0 Z-1", b)  # Machine coordinates
+            az, bz = ([float(l.split("Z")[1]) for l in t if re.match("G0[01] Z", l)] for t in (a, b))
+            self.assertEqual(len(az), len(bz))
+            self.assertAlmostEqual(min(bz), 2.0 / 25.4, places=3)
+            for (z0, z1), (d0, d1) in zip(zip(az, az[1:]), zip(bz, bz[1:])):
+                self.assertTrue(d1 >= d0 if z1 >= z0 else d1 <= d0)  # Up and down as before
+        self.assertTrue(all(t.startswith("(DRY RUN: spindle off") for t in dry.values()))
+        self.assertFalse(any("Z-" in l for t in dry.values() for l in t[t.index("G20"):].split("\n")))
+        # The project's own jobs are the real ones
+        self.assertIn("M03", self.fc.collection.get_by_name("Axis - 2 Top").gcode)
+
+        dialog = BoardSteps.StepsDialog(self.steps, self.dir)
+        self.assertFalse(dialog.dry_cb.isChecked())
+        dialog.dry_cb.setChecked(True)
+        self.assertEqual(dialog.choices()[5], 2.0)
+        self.assertIn("Axis - 2 Top DRY RUN.nc", dialog.files_label.text())
 
     def second_drill_file(self):
         """Another drill file: one hole of its own, and one that case1.drl has too."""

@@ -7,6 +7,9 @@ default settings and saved as files numbered in the order they are run:
                                 bit still fitted from step 0.
     Board - 2 Top.nc            Isolation of the top copper
     Board - 3 Bottom.nc         Isolation of the bottom copper, mirrored
+
+or, for a dry run, "Board - 0 Index Drill DRY RUN.nc" and so on: the same
+moves in the air above the board, with the spindle off.
 """
 
 import logging
@@ -100,12 +103,12 @@ class BoardSteps:
         return steps
 
     @staticmethod
-    def filename(folder, name, step):
-        return os.path.join(folder, "%s - %s.nc" % (name, step))
+    def filename(folder, name, step, dry_run=None):
+        return os.path.join(folder, "%s - %s%s.nc" % (name, step, "" if dry_run is None else " DRY RUN"))
 
     ### Making the steps
 
-    def run(self, folder, name, top, bottom, drills=None):
+    def run(self, folder, name, top, bottom, drills=None, dry_run=None):
         """
         Generates every step, then saves them: nothing is saved unless all
         could be generated.
@@ -115,6 +118,8 @@ class BoardSteps:
         :param top: Top copper Gerber, or None.
         :param bottom: Bottom copper Gerber, or None.
         :param drills: The drill files to use (default: all, see drill_files()).
+        :param dry_run: For a dry run, how far (mm) above the board the tool
+            stays. The jobs in the project are the real ones either way.
         :return: (names of the files, warnings given along the way)
         """
         said = []
@@ -122,11 +127,14 @@ class BoardSteps:
         try:
             jobs = self.generate(name, top, bottom, drills)
             files = []
+            height = None if dry_run is None else \
+                dry_run / (25.4 if self.app.options["units"].upper() == "IN" else 1.0)
             for step, job in jobs:
                 # The project's text before and after, as in a job exported by hand
-                files += job.export_gcode(self.filename(folder, name, step),
+                files += job.export_gcode(self.filename(folder, name, step, dry_run),
                                           preamble=str(job.options["prepend"]),
-                                          postamble=str(job.options["append"]), split=False)
+                                          postamble=str(job.options["append"]), split=False,
+                                          dry_run=height)
         finally:
             self.app.inform.disconnect(said.append)
         warnings = []
@@ -311,6 +319,27 @@ class StepsDialog(QtWidgets.QDialog):
         row.addWidget(browse)
         form.addRow("Folder:", row)
 
+        # Off each time the window opens
+        self.dry_cb = QtWidgets.QCheckBox("Motor off, bit stays above the board by")
+        self.dry_cb.setToolTip(
+            "Files to try the job out in the air: the same moves, raised so "
+            "that the lowest is this far above the board, and the spindle is "
+            "never started. They are saved as \"... DRY RUN.nc\", next to the "
+            "real files. Z0 must still be set on the copper.")
+        self.dry_height = QtWidgets.QDoubleSpinBox()
+        self.dry_height.setRange(0.5, 20.0)
+        self.dry_height.setSingleStep(0.5)
+        self.dry_height.setDecimals(1)
+        self.dry_height.setSuffix(" mm")
+        self.dry_height.setValue(2.0)
+        self.dry_height.setEnabled(False)
+        self.dry_cb.toggled.connect(self.dry_height.setEnabled)
+        dry_row = QtWidgets.QHBoxLayout()
+        dry_row.addWidget(self.dry_cb)
+        dry_row.addWidget(self.dry_height)
+        dry_row.addStretch()
+        form.addRow("Dry run:", dry_row)
+
         self.files_label = QtWidgets.QLabel()
         self.files_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         form.addRow("Files:", self.files_label)
@@ -327,6 +356,7 @@ class StepsDialog(QtWidgets.QDialog):
             combo.currentIndexChanged.connect(self.show_files)
         for entry in (self.name_entry, self.folder_entry):
             entry.textChanged.connect(self.show_files)
+        self.dry_cb.toggled.connect(self.show_files)
         self.show_files()
 
     def _copper_combo(self, selected):
@@ -339,11 +369,12 @@ class StepsDialog(QtWidgets.QDialog):
         return combo
 
     def choices(self):
-        """(folder, name, top, bottom, drills), as for BoardSteps.run()."""
+        """(folder, name, top, bottom, drills, dry_run), as for BoardSteps.run()."""
         drills = [obj for box, obj in self.drill_boxes if box.isChecked()] if self.drill_boxes \
             else self.steps.drill_files()
         return (self.folder_entry.text().strip(), self.name_entry.text().strip(),
-                self.top_combo.currentData(), self.bottom_combo.currentData(), drills)
+                self.top_combo.currentData(), self.bottom_combo.currentData(), drills,
+                self.dry_height.value() if self.dry_cb.isChecked() else None)
 
     def on_browse(self):
         folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Folder for the G-code files",
@@ -352,10 +383,10 @@ class StepsDialog(QtWidgets.QDialog):
             self.folder_entry.setText(folder)
 
     def show_files(self, *args):
-        folder, name, top, bottom, drills = self.choices()
+        folder, name, top, bottom, drills, dry_run = self.choices()
         lines = []
         for step in self.steps.steps(top, bottom, drills):
-            path = self.steps.filename(folder, name, step)
+            path = self.steps.filename(folder, name, step, dry_run)
             lines.append(os.path.basename(path) + ("   (replaces the existing file)"
                                                    if os.path.exists(path) else ""))
         problem = None
