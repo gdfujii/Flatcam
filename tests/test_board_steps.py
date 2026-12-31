@@ -157,7 +157,7 @@ class BoardStepsTestCase(unittest.TestCase):
         self.pick(self.first, self.second)
         open(os.path.join(self.dir, "Axis - 2 Top.nc"), "w").close()
         dialog = BoardSteps.StepsDialog(self.steps, self.dir)
-        self.assertEqual(dialog.choices(), (self.dir, "Axis", self.top, self.bottom, [self.drills], None))
+        self.assertEqual(dialog.choices(), (self.dir, "Axis", self.top, self.bottom, [self.drills], None, None))
         self.assertEqual(dialog.drill_boxes, [])  # One drill file: nothing to choose
         self.assertEqual(dialog.files_label.text().split("\n"), [
             "Axis - 0 Index Drill.nc", "Axis - 1 Drill.nc",
@@ -201,8 +201,59 @@ class BoardStepsTestCase(unittest.TestCase):
         dialog = BoardSteps.StepsDialog(self.steps, self.dir)
         self.assertFalse(dialog.dry_cb.isChecked())
         dialog.dry_cb.setChecked(True)
-        self.assertEqual(dialog.choices()[5], 2.0)
+        self.assertEqual(dialog.choices()[5:], (2.0, 0.5))  # With the pen, unless changed
+        self.assertIn("Axis - 2 Top PEN DRY RUN.nc", dialog.files_label.text())
+        dialog.pen_press.setValue(5.0)
+        self.assertEqual(dialog.choices()[6], 1.0)
+        dialog.dry_how.setCurrentIndex(1)
+        self.assertEqual(dialog.choices()[5:], (2.0, None))
         self.assertIn("Axis - 2 Top DRY RUN.nc", dialog.files_label.text())
+
+    def test_dry_run_with_the_pen(self):
+        self.pick(self.first, self.second)
+        self.tool.index_deeper_cb.setChecked(True)  # Pecked
+        self.fc.options["cncjob_prepend"] = "G53 G0 Z-1\nM3 S900"
+        real = self.run_steps()
+        self.assertIn("G00 Z-", real["Axis - 0 Index Drill.nc"])
+        for comments in (True, False):
+            self.fc.options["cncjob_comments"] = comments
+            pen = self.run_steps(dry_run=2.0, pen=0.5)
+            self.assertEqual(list(pen), [n.replace(".nc", " PEN DRY RUN.nc") for n in real])
+            for a, b in zip(real.values(), pen.values()):
+                (cuts, _, _), (lines, commands, heights) = self.drawn(a), self.drawn(b)
+                self.assertTrue(cuts)
+                self.assertEqual(cuts, lines)  # All that is cut is drawn, once, and nothing else
+                self.assertFalse(re.search(r"^(T\d|M0?[0346]\b|G4\b)|\bS\d|\(MSG", commands, re.M))
+                self.assertIn("G53 G0 Z-1", commands)  # Machine coordinates
+                self.assertEqual(min(heights), -round(0.5 / 25.4, 4))
+                self.assertEqual({z for z in heights if z >= 0 and z < 0.5}, {round(2.0 / 25.4, 4)})
+                self.assertTrue(b.startswith("(PEN DRY RUN"))
+                self.assertNotIn("STILL FITTED", b)
+            self.assertEqual([t.count("G10 L20 P1 X0 Y0") for t in pen.values()], [1, 0, 0, 0])
+        for bad in (dict(dry_run=2.0, pen=1.1), dict(dry_run=2.0, pen=0.0), dict(pen=0.5)):
+            with self.assertRaises(BoardSteps.StepsError):
+                self.run_steps(**bad)
+
+    @staticmethod
+    def drawn(text):
+        """(lines and points below Z0, the commands, their heights) of a job."""
+        commands = "\n".join(l if l.startswith("(MSG") else re.sub(r"\(.*", "", l).strip()
+                             for l in text.split("\n"))
+        x = y = z = None
+        marks, heights = [], []
+        for line in commands.split("\n"):
+            if not re.match(r"G0?[01] ", line):
+                continue
+            words = {k: float(v) for k, v in re.findall(r"([XYZ])(-?[\d.]+)", line)}
+            before = (x, y)
+            x, y, z = words.get("X", x), words.get("Y", y), words.get("Z", z)
+            if "Z" in words:
+                heights.append(z)
+            if z is not None and z < 0:
+                mark = (before, (x, y))
+                if not marks or marks[-1] != mark:  # Pecks
+                    marks.append(mark)
+        return marks, commands, heights
 
     def second_drill_file(self):
         """Another drill file: one hole of its own, and one that case1.drl has too."""

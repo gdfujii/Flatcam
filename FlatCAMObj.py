@@ -1708,7 +1708,7 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         return "\n".join(result)
 
     def export_gcode(self, filename, preamble='', postamble='', processor='', comments=None,
-                     split=None, dry_run=None):
+                     split=None, dry_run=None, pen=None):
         """
         Saves the G-code to ``filename``.
 
@@ -1727,6 +1727,8 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
 
         With ``dry_run`` (a height), the file only rehearses the job, with the
         spindle off and the tool no lower than that (see gcode_dry_run()).
+        With ``pen`` too, a pen draws the job, pressed down to Z -``pen`` and
+        lifted to ``dry_run``, without stopping for tool changes.
 
         :return: The names of the files written.
         """
@@ -1742,7 +1744,7 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
                 gcode = self.gcode_parts["start"] + section["gcode"] + self.gcode_parts["end"]
                 header = self.header_comments(part=(number, len(parts), section)) if comments else None
                 self._write_gcode(name, gcode, preamble, postamble, header, comments, keep_msg=False,
-                                  dry_run=dry_run)
+                                  dry_run=dry_run, pen=pen)
         else:
             if split:
                 self.app.inform.emit("[warning] Only a drilling job with more than one drill bit "
@@ -1750,7 +1752,7 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             names = [filename]
             header = self.header_comments() if comments else None
             self._write_gcode(filename, self.gcode, preamble, postamble, header, comments, keep_msg=True,
-                              dry_run=dry_run)
+                              dry_run=dry_run, pen=pen)
 
         # Just for adding it to the recent files list.
         for name in names:
@@ -1773,7 +1775,7 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         return names
 
     def _write_gcode(self, filename, gcode, preamble, postamble, header, comments, keep_msg,
-                     dry_run=None):
+                     dry_run=None, pen=None):
         """
         Writes ``gcode`` to ``filename``, after the ``header`` comment lines
         (if any) and ``preamble``, and before ``postamble``: dwell added,
@@ -1790,7 +1792,14 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
 
         ## Write
         text = ""
-        if dry_run is not None:
+        if pen is not None:
+            text += "(PEN DRY RUN: for a pen in the pen holder, NOT for a cutting bit)\n" \
+                    "(Z0: the pen just touches the paper, its collar resting on the holder)\n" \
+                    "(Pen down Z-%.4g, up Z%.4g %s, spindle off. Below: the settings of the real job)\n" % (
+                        pen, dry_run, self.units.lower())
+            header = [line.replace("START WITH THE BIT OVER", "START WITH THE PEN OVER")
+                      for line in header or [] if "STILL FITTED" not in line]
+        elif dry_run is not None:
             text += "(DRY RUN: spindle off, tool stays %.4g %s or more above Z0)\n" % (
                 dry_run, self.units.lower())
         if header:
@@ -1802,9 +1811,11 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             body = self.annotate_gcode(body)
         else:
             body = gcode_without_comments(body, keep_msg=keep_msg)
+        if pen is not None:
+            body = gcode_without_tool_changes(body)
         body = preamble + "\n" + body + postamble
         if dry_run is not None:
-            body = gcode_dry_run(body, dry_run, self.z_move)
+            body = gcode_dry_run(body, dry_run, self.z_move, pen)
         text += body
 
         # Plain ASCII only, typed-in text included: machine controllers can

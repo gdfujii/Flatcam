@@ -142,7 +142,7 @@ def gcode_cut_extents(text):
             max(p[0] for p in points), max(p[1] for p in points))
 
 
-def gcode_dry_run(text, height, travel):
+def gcode_dry_run(text, height, travel, pen=None):
     """
     ``text`` as a rehearsal in the air: the same moves at the same feeds,
     raised so that the lowest is at Z ``height``, and the spindle never
@@ -152,6 +152,10 @@ def gcode_dry_run(text, height, travel):
     of the board already, so they are raised only if needed to stay at or
     above the raised travel height. Lines that do not move in work
     coordinates (G10, G28, G30, G53, G92) are left as they are.
+
+    With ``pen``, a pen in place of the tool draws the job: every height
+    below Z0 becomes Z -``pen``, and it is lifted to ``height`` for travel.
+    A peck drilled hole is marked once.
     """
     fixed = re.compile(r'G0*(10|28|30|53|92)(?![\d])')
     z_word = re.compile(r'Z\s*(-?[\d.]+)')
@@ -165,8 +169,14 @@ def gcode_dry_run(text, height, travel):
     heights = [float(z) for code, _ in lines if not fixed.search(code) for z in z_word.findall(code)]
     lift = height - min(heights + [0.0])
 
+    pecking = False  # Back into a hole already marked
+
     def raised(match):
         z = float(match.group(1))
+        if pen is not None:
+            if z < 0:
+                return "Z%.4f" % (height if pecking else -pen)
+            return "Z%.4f" % (height if z <= travel else max(z, height))
         return "Z%.4f" % (z + lift if z <= travel else max(z, travel + lift))
 
     result = []
@@ -182,11 +192,27 @@ def gcode_dry_run(text, height, travel):
             comment = "(Dry run: spindle stays off)" if comment else ""
             started = True
         elif z_word.search(code) and not fixed.search(code):
+            down = float(z_word.search(code).group(1)) < 0
+            if re.search(r'[XY]', code):
+                pecking = False
+            elif down and re.match(r'\s*G0*0(?!\d)', code):  # Only pecks go down there at rapid
+                pecking = True
             code = z_word.sub(raised, code)
-            if z_word.search(comment):
+            if pen is not None:
+                if comment and down:
+                    comment = "(Pen up: marked already)" if pecking else "(Pen down)"
+            elif z_word.search(comment):
                 comment = "(Dry run: lowest point, above the board)"
+        elif re.search(r'[XY]', code):
+            pecking = False
         result.append(code + comment)
     return "\n".join(result)
+
+
+def gcode_without_tool_changes(text):
+    """``text`` without T, M6 and M0 lines, and the messages that go with them."""
+    return "\n".join(line for line in text.split("\n")
+                     if not re.match(r'\s*(T\d+|M0*6|M0+|\(MSG,.*)\s*(\(.*)?$', line))
 
 
 def gcode_comment_text(text):

@@ -8,8 +8,9 @@ default settings and saved as files numbered in the order they are run:
     Board - 2 Top.nc            Isolation of the top copper
     Board - 3 Bottom.nc         Isolation of the bottom copper, mirrored
 
-or, for a dry run, "Board - 0 Index Drill DRY RUN.nc" and so on: the same
-moves in the air above the board, with the spindle off.
+or, for a dry run with the spindle off, "Board - 0 Index Drill PEN DRY RUN.nc"
+and so on, which draw the job with a pen in the holder (pen_holder/), or
+"... DRY RUN.nc", the same moves in the air above the board.
 """
 
 import logging
@@ -24,6 +25,10 @@ from FlatCAMObj import FlatCAMExcellon, FlatCAMGerber
 log = logging.getLogger('base')
 
 INDEX, DRILL, TOP, BOTTOM = "0 Index Drill", "1 Drill", "2 Top", "3 Bottom"
+
+# How far (mm) the pen is pushed up in its holder while it draws. More lets
+# its tapered barrel wobble.
+PEN_PRESS, PEN_PRESS_MAX = 0.5, 1.0
 
 # Option marking the objects made here, which the next run replaces
 MADE_HERE = "board_step"
@@ -103,12 +108,13 @@ class BoardSteps:
         return steps
 
     @staticmethod
-    def filename(folder, name, step, dry_run=None):
-        return os.path.join(folder, "%s - %s%s.nc" % (name, step, "" if dry_run is None else " DRY RUN"))
+    def filename(folder, name, step, dry_run=None, pen=None):
+        kind = "" if dry_run is None else " DRY RUN" if pen is None else " PEN DRY RUN"
+        return os.path.join(folder, "%s - %s%s.nc" % (name, step, kind))
 
     ### Making the steps
 
-    def run(self, folder, name, top, bottom, drills=None, dry_run=None):
+    def run(self, folder, name, top, bottom, drills=None, dry_run=None, pen=None):
         """
         Generates every step, then saves them: nothing is saved unless all
         could be generated.
@@ -120,21 +126,25 @@ class BoardSteps:
         :param drills: The drill files to use (default: all, see drill_files()).
         :param dry_run: For a dry run, how far (mm) above the board the tool
             stays. The jobs in the project are the real ones either way.
+        :param pen: To draw the dry run with a pen, how far (mm) below Z0 it
+            is pressed. It is lifted to ``dry_run`` in between.
         :return: (names of the files, warnings given along the way)
         """
+        if pen is not None and (dry_run is None or not 0 < pen <= PEN_PRESS_MAX):
+            raise StepsError("The pen can be pressed down by up to %g mm, in a dry run." % PEN_PRESS_MAX)
         said = []
         self.app.inform.connect(said.append)
         try:
             jobs = self.generate(name, top, bottom, drills)
             files = []
-            height = None if dry_run is None else \
-                dry_run / (25.4 if self.app.options["units"].upper() == "IN" else 1.0)
+            unit = 25.4 if self.app.options["units"].upper() == "IN" else 1.0
+            height, press = (None if v is None else v / unit for v in (dry_run, pen))
             for step, job in jobs:
                 # The project's text before and after, as in a job exported by hand
-                files += job.export_gcode(self.filename(folder, name, step, dry_run),
+                files += job.export_gcode(self.filename(folder, name, step, dry_run, pen),
                                           preamble=str(job.options["prepend"]),
                                           postamble=str(job.options["append"]), split=False,
-                                          dry_run=height)
+                                          dry_run=height, pen=press)
         finally:
             self.app.inform.disconnect(said.append)
         warnings = []
@@ -320,25 +330,47 @@ class StepsDialog(QtWidgets.QDialog):
         form.addRow("Folder:", row)
 
         # Off each time the window opens
-        self.dry_cb = QtWidgets.QCheckBox("Motor off, bit stays above the board by")
+        self.dry_cb = QtWidgets.QCheckBox("Motor off,")
         self.dry_cb.setToolTip(
-            "Files to try the job out in the air: the same moves, raised so "
-            "that the lowest is this far above the board, and the spindle is "
-            "never started. They are saved as \"... DRY RUN.nc\", next to the "
-            "real files. Z0 must still be set on the copper.")
+            "Files to try the job out: the same moves, but the spindle is "
+            "never started. They are saved next to the real files.")
+        self.dry_how = QtWidgets.QComboBox()
+        self.dry_how.addItems(["draw with the pen", "stay above the board"])
+        self.dry_how.setToolTip(
+            "Draw with the pen: for a pen in the pen holder, and no bit in the "
+            "spindle. Saved as \"... PEN DRY RUN.nc\". Set X0 Y0 and Z0 with the "
+            "pen: Z0 is where it just touches the paper.\n\n"
+            "Stay above the board: moves in the air, raised so that the lowest "
+            "is this far above the board. Saved as \"... DRY RUN.nc\". Set Z0 "
+            "on the copper as usual.")
+        self.press_label = QtWidgets.QLabel("Press")
+        self.pen_press = QtWidgets.QDoubleSpinBox()
+        self.pen_press.setRange(0.1, PEN_PRESS_MAX)
+        self.pen_press.setSingleStep(0.1)
+        self.pen_press.setDecimals(1)
+        self.pen_press.setSuffix(" mm")
+        self.pen_press.setValue(PEN_PRESS)
+        self.pen_press.setToolTip(
+            "How far below Z0 the machine goes to draw. The pen slides up in "
+            "its holder by this much, and takes up as much unevenness. At most "
+            "%g mm, so that its tapered barrel does not wobble." % PEN_PRESS_MAX)
+        self.height_label = QtWidgets.QLabel()
         self.dry_height = QtWidgets.QDoubleSpinBox()
         self.dry_height.setRange(0.5, 20.0)
         self.dry_height.setSingleStep(0.5)
         self.dry_height.setDecimals(1)
         self.dry_height.setSuffix(" mm")
         self.dry_height.setValue(2.0)
-        self.dry_height.setEnabled(False)
-        self.dry_cb.toggled.connect(self.dry_height.setEnabled)
         dry_row = QtWidgets.QHBoxLayout()
         dry_row.addWidget(self.dry_cb)
-        dry_row.addWidget(self.dry_height)
+        dry_row.addWidget(self.dry_how)
         dry_row.addStretch()
         form.addRow("Dry run:", dry_row)
+        size_row = QtWidgets.QHBoxLayout()
+        for widget in (self.press_label, self.pen_press, self.height_label, self.dry_height):
+            size_row.addWidget(widget)
+        size_row.addStretch()
+        form.addRow("", size_row)
 
         self.files_label = QtWidgets.QLabel()
         self.files_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -356,7 +388,17 @@ class StepsDialog(QtWidgets.QDialog):
             combo.currentIndexChanged.connect(self.show_files)
         for entry in (self.name_entry, self.folder_entry):
             entry.textChanged.connect(self.show_files)
-        self.dry_cb.toggled.connect(self.show_files)
+        self.dry_cb.toggled.connect(self.on_dry_run)
+        self.dry_how.currentIndexChanged.connect(self.on_dry_run)
+        self.on_dry_run()
+
+    def on_dry_run(self, *args):
+        dry, pen = self.dry_cb.isChecked(), self.dry_how.currentIndex() == 0
+        for widget in (self.dry_how, self.pen_press, self.dry_height):
+            widget.setEnabled(dry)
+        for widget in (self.press_label, self.pen_press):
+            widget.setVisible(pen)
+        self.height_label.setText("Lift" if pen else "Height")
         self.show_files()
 
     def _copper_combo(self, selected):
@@ -369,12 +411,14 @@ class StepsDialog(QtWidgets.QDialog):
         return combo
 
     def choices(self):
-        """(folder, name, top, bottom, drills, dry_run), as for BoardSteps.run()."""
+        """(folder, name, top, bottom, drills, dry_run, pen), as for BoardSteps.run()."""
         drills = [obj for box, obj in self.drill_boxes if box.isChecked()] if self.drill_boxes \
             else self.steps.drill_files()
         return (self.folder_entry.text().strip(), self.name_entry.text().strip(),
                 self.top_combo.currentData(), self.bottom_combo.currentData(), drills,
-                self.dry_height.value() if self.dry_cb.isChecked() else None)
+                self.dry_height.value() if self.dry_cb.isChecked() else None,
+                self.pen_press.value() if self.dry_cb.isChecked() and self.dry_how.currentIndex() == 0
+                else None)
 
     def on_browse(self):
         folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Folder for the G-code files",
@@ -383,10 +427,10 @@ class StepsDialog(QtWidgets.QDialog):
             self.folder_entry.setText(folder)
 
     def show_files(self, *args):
-        folder, name, top, bottom, drills, dry_run = self.choices()
+        folder, name, top, bottom, drills, dry_run, pen = self.choices()
         lines = []
         for step in self.steps.steps(top, bottom, drills):
-            path = self.steps.filename(folder, name, step, dry_run)
+            path = self.steps.filename(folder, name, step, dry_run, pen)
             lines.append(os.path.basename(path) + ("   (replaces the existing file)"
                                                    if os.path.exists(path) else ""))
         problem = None

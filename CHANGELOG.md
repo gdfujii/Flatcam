@@ -328,15 +328,21 @@ file (Excellon object) in the project, tick the ones to drill: all are
 ticked to start with, and a hole in more than one of them is drilled once.
 "Alignment Drills" is not listed, since step 0 drills those holes.
 
-- **Dry run**: tick "Motor off, bit stays above the board by" (2 mm unless
-  changed) to try the job out in the air. The files make the same moves at
-  the same speeds, raised so that the lowest is that far above the board,
-  and never start the spindle. They are saved as `Board - 0 Index Drill DRY
-  RUN.nc` and so on, so they don't replace the real files. Z0 must still be
-  set on the copper, and again after fitting another bit: a longer bit
-  would otherwise hang lower. The pauses for bit changes are kept; resume
-  without changing the bit to go on with the one fitted. The index drill dry
-  run sets X0 Y0 like the real file.
+- **Dry run**: tick "Motor off," for files that try the job out without
+  ever starting the spindle. They are saved next to the real files.
+  - **Draw with the pen** (the default): a pen in the holder from
+    `pen_holder/` draws every cut as a line and every hole as a dot. It is
+    pressed 0.5 mm below Z0, 1 mm at most, and lifted 2 mm in between.
+    There are no pauses for bit changes. Saved as `Board - 0 Index Drill
+    PEN DRY RUN.nc` and so on. Set X0 Y0 and Z0 with the pen, and again with
+    the bit afterwards. See "Dry run with a pen" in the README.
+  - **Stay above the board**: the same moves in the air, raised so that the
+    lowest is 2 mm (unless changed) above the board. Saved as `Board - 0
+    Index Drill DRY RUN.nc` and so on. Z0 must still be set on the copper,
+    and again after fitting another bit: a longer bit would otherwise hang
+    lower. The pauses for bit changes are kept; resume without changing the
+    bit to go on with the one fitted.
+  - Either way, the index drill file sets X0 Y0 like the real one.
 - **The index holes are drilled in step 0 only**, with any mirror images a
   pin needs. They are left out of step 1.
 - **No needless bit change.** If other holes take the same bit as the index
