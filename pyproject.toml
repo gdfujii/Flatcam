@@ -39,6 +39,7 @@ flatcam = "FlatCAM:main"
 [tool.setuptools]
 packages = ["descartes", "tclCommands"]
 py-modules = [
+    "BoardSteps",
     "camlib",
     "FlatCAM",
     "FlatCAMApp",
