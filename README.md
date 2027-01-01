@@ -389,7 +389,8 @@ set Z0 again or flatten the paper; if it closes, the pen may skip.
 #### Draw
 
 1. Run steps 0, 1 and 2, those the board has, on the same sheet. Every hole is
-   a dot, and every isolation cut a line. There are no pauses for bit changes.
+   a dot, drawn at the **Press** depth whatever the drill depth, and every
+   isolation cut a line. There are no pauses for bit changes.
 2. Check that the dots are in the middle of their pads, and that everything
    fits on the board.
 3. Put down a fresh sheet for step 3, the bottom. It is drawn mirrored, as on

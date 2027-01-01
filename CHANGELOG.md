@@ -336,6 +336,8 @@ ticked to start with, and a hole in more than one of them is drilled once.
   - **Draw with the pen** (the default): a pen in the holder from
     `pen_holder/` draws every cut as a line and every hole as a dot. It is
     pressed 0.5 mm below Z0, 1 mm at most, and lifted 2 mm in between.
+    Holes too go down only that far, whatever the drill depth, and the
+    notes at the top of the file leave out the real job's depths.
     There are no pauses for bit changes. Saved as `Board - 0 Index Drill
     PEN DRY RUN.nc` and so on. Set X0 Y0 and Z0 with the pen, and again with
     the bit afterwards. See "Dry run with a pen" in the README.

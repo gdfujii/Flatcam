@@ -233,6 +233,9 @@ class BoardStepsTestCase(unittest.TestCase):
                 self.assertEqual({z for z in heights if z >= 0}, {round(2.0 / 25.4, 4), 0.1968})  # Travel, end
                 self.assertTrue(b.startswith("(PEN DRY RUN"))
                 self.assertNotIn("STILL FITTED", b)
+                # Not even the comments mention another depth
+                self.assertEqual(set(re.findall(r"Z ?(-[\d.]+)", b)), {"-0.01969", "-0.0197"})
+                self.assertFalse(re.search("Z_Cut|Depth|RPM", b))
             self.assertEqual([t.count("G10 L20 P1 X0 Y0") for t in pen.values()], [1, 0, 0, 0])
         for bad in (dict(dry_run=2.0, pen=1.1), dict(dry_run=2.0, pen=0.0), dict(pen=0.5),
                     dict(dry_run=5.1, pen=0.5), dict(dry_run=5.1)):

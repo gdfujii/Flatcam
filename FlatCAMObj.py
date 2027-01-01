@@ -1797,10 +1797,15 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         if pen is not None:
             text += "(PEN DRY RUN: for a pen in the pen holder, NOT for a cutting bit)\n" \
                     "(Z0: the pen just touches the paper, its collar resting on the holder)\n" \
-                    "(Pen down Z-%.4g, up Z%.4g %s, spindle off. Below: the settings of the real job)\n" % (
+                    "(Pen down Z-%.4g, up Z%.4g %s, holes too, spindle off)\n" % (
                         pen, dry_run, self.units.lower())
             header = [line.replace("START WITH THE BIT OVER", "START WITH THE PEN OVER")
                       for line in header or [] if "STILL FITTED" not in line]
+            # The real job's depths, heights and speeds would look like the pen's
+            header = [re.sub(r", Spindle Speed: [^)]*(\([^)]*\))?", "", line) for line in header
+                      if not re.match(r"\(\s*(Depth|Tool change Z|Index holes|Z_Cut|Z_Move|Z End"
+                                      r"|Spindle Speed)\b", line)]
+            header = [line for i, line in enumerate(header) if line or (i and header[i - 1])]
         elif dry_run is not None:
             text += "(DRY RUN: spindle off, tool stays %.4g %s or more above Z0)\n" % (
                 dry_run, self.units.lower())
