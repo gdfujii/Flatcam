@@ -14,6 +14,7 @@ from shapely.geometry import Point
 
 from FlatCAMApp import App  # First: the other modules import each other through it
 import BoardSteps
+from camlib import gcode_dry_run
 
 
 class BoardStepsTestCase(unittest.TestCase):
@@ -187,10 +188,12 @@ class BoardStepsTestCase(unittest.TestCase):
             self.assertFalse(any(re.search(r"M0?[34]\b|\bS\d", l) for l in b))
             self.assertFalse(any(l.startswith("G4") for l in b))
             self.assertEqual(moves(a), moves(b))
-            self.assertIn("G53 G0 Z-1", b)  # Machine coordinates
+            self.assertFalse(any("G53" in l for l in b))  # Height above Z0 not known
+            self.assertGreater(max(float(l.split("Z")[1]) for l in a if re.match("G00 Z", l)), 5 / 25.4)
             az, bz = ([float(l.split("Z")[1]) for l in t if re.match("G0[01] Z", l)] for t in (a, b))
             self.assertEqual(len(az), len(bz))
             self.assertAlmostEqual(min(bz), 2.0 / 25.4, places=3)
+            self.assertLessEqual(max(bz), 5.0 / 25.4)
             for (z0, z1), (d0, d1) in zip(zip(az, az[1:]), zip(bz, bz[1:])):
                 self.assertTrue(d1 >= d0 if z1 >= z0 else d1 <= d0)  # Up and down as before
         self.assertTrue(all(t.startswith("(DRY RUN: spindle off") for t in dry.values()))
@@ -224,15 +227,30 @@ class BoardStepsTestCase(unittest.TestCase):
                 self.assertTrue(cuts)
                 self.assertEqual(cuts, lines)  # All that is cut is drawn, once, and nothing else
                 self.assertFalse(re.search(r"^(T\d|M0?[0346]\b|G4\b)|\bS\d|\(MSG", commands, re.M))
-                self.assertIn("G53 G0 Z-1", commands)  # Machine coordinates
+                self.assertNotIn("G53", commands)  # Height above Z0 not known
+                self.assertLessEqual(max(heights), 5.0 / 25.4)
                 self.assertEqual(min(heights), -round(0.5 / 25.4, 4))
-                self.assertEqual({z for z in heights if z >= 0 and z < 0.5}, {round(2.0 / 25.4, 4)})
+                self.assertEqual({z for z in heights if z >= 0}, {round(2.0 / 25.4, 4), 0.1968})  # Travel, end
                 self.assertTrue(b.startswith("(PEN DRY RUN"))
                 self.assertNotIn("STILL FITTED", b)
             self.assertEqual([t.count("G10 L20 P1 X0 Y0") for t in pen.values()], [1, 0, 0, 0])
-        for bad in (dict(dry_run=2.0, pen=1.1), dict(dry_run=2.0, pen=0.0), dict(pen=0.5)):
+        for bad in (dict(dry_run=2.0, pen=1.1), dict(dry_run=2.0, pen=0.0), dict(pen=0.5),
+                    dict(dry_run=5.1, pen=0.5), dict(dry_run=5.1)):
             with self.assertRaises(BoardSteps.StepsError):
                 self.run_steps(**bad)
+
+    def test_dry_run_height_limit(self):
+        text = "\n".join(["G21", "G53 G0 Z-1", "G53 G0 X1 Z-1", "G28", "G28 X0 Y0", "G91 G28 Z0", "G0 Z10",
+                          "G0 X3", "G90", "g0 z+20", "G10 L20 P1 X0 Y0", "G00 Z2.0000", "G01 Z-1.8000",
+                          "G00 Z2.0000", "M3 S900 G0 Z30", "G00 Z15.0000"])
+        for pen, z in ((None, [5, 5, 2, 5, 5, 5]), (0.5, [5, 2, -0.5, 2, 5, 5])):
+            out = [re.sub(r"\(.*", "", l).strip() for l in gcode_dry_run(text, 2.0, 2.0, pen, 5.0).split("\n")]
+            self.assertEqual([float(v) for l in out for v in re.findall(r"Z(\S+)", l)], z)
+            self.assertEqual([l for l in out if l and "Z" not in l],
+                             ["G21", "G53 G0 X1", "G28 X0 Y0", "G91", "G0 X3", "G90", "G10 L20 P1 X0 Y0"])
+        dialog = BoardSteps.StepsDialog(self.steps, self.dir)
+        dialog.dry_height.setValue(20.0)
+        self.assertEqual(dialog.dry_height.value(), 5.0)
 
     @staticmethod
     def drawn(text):

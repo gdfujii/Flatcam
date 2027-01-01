@@ -21,6 +21,7 @@ from PyQt6 import QtCore, QtWidgets
 from shapely.geometry import Point
 
 from FlatCAMObj import FlatCAMExcellon, FlatCAMGerber
+from camlib import DRY_RUN_TOP
 
 log = logging.getLogger('base')
 
@@ -128,10 +129,13 @@ class BoardSteps:
             stays. The jobs in the project are the real ones either way.
         :param pen: To draw the dry run with a pen, how far (mm) below Z0 it
             is pressed. It is lifted to ``dry_run`` in between.
+            Either way, nothing goes higher than DRY_RUN_TOP above Z0.
         :return: (names of the files, warnings given along the way)
         """
         if pen is not None and (dry_run is None or not 0 < pen <= PEN_PRESS_MAX):
             raise StepsError("The pen can be pressed down by up to %g mm, in a dry run." % PEN_PRESS_MAX)
+        if dry_run is not None and not 0 < dry_run <= DRY_RUN_TOP:
+            raise StepsError("A dry run can go up to %g mm above Z0." % DRY_RUN_TOP)
         said = []
         self.app.inform.connect(said.append)
         try:
@@ -356,11 +360,14 @@ class StepsDialog(QtWidgets.QDialog):
             "%g mm, so that its tapered barrel does not wobble." % PEN_PRESS_MAX)
         self.height_label = QtWidgets.QLabel()
         self.dry_height = QtWidgets.QDoubleSpinBox()
-        self.dry_height.setRange(0.5, 20.0)
+        self.dry_height.setRange(0.5, DRY_RUN_TOP)
         self.dry_height.setSingleStep(0.5)
         self.dry_height.setDecimals(1)
         self.dry_height.setSuffix(" mm")
         self.dry_height.setValue(2.0)
+        self.dry_height.setToolTip(
+            "A dry run never goes higher than %g mm above Z0, to stay off the "
+            "upper limit switch." % DRY_RUN_TOP)
         dry_row = QtWidgets.QHBoxLayout()
         dry_row.addWidget(self.dry_cb)
         dry_row.addWidget(self.dry_how)

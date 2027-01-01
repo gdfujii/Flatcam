@@ -313,14 +313,20 @@ G-Code** window and choose one:
 The files are saved next to the real ones and don't replace them. With either,
 the `0 Index Drill` file sets X0 Y0 like the real one.
 
+**A dry run never goes higher than 5 mm above Z0**, not even for bit changes or
+at the end, to stay off the upper limit switch. Leave at least 5 mm of upward
+travel when you set Z0. Z moves in your own prepended or appended G-code whose
+height above Z0 isn't known (`G28`, `G30`, `G53`, or after `G91`) are left out.
+A homing command (`$H`) is kept.
+
 ### Staying above the board
 
 1. Choose **stay above the board** and how far, 2 mm unless you change it: the
-   lowest move is that far above Z0.
+   lowest move is that far above Z0, and the highest 5 mm.
 2. Set X0 Y0 as for the real job, and Z0 on the copper with the bit that is
    fitted.
-3. Run the files in order. At a pause for a bit change, just resume. If you do
-   change the bit, set Z0 again: a longer bit would hang lower.
+3. Run the files in order. At a pause for a bit change, just resume without
+   changing the bit: 5 mm leaves little room, and a longer bit would hang lower.
 
 ### Drawing it with a pen
 
@@ -337,7 +343,8 @@ sizes: use the smallest bore the pen drops through freely.
 
 1. **File > Generate and Export All G-Code...**
 2. Tick **Motor off,** and leave **draw with the pen** selected.
-3. Leave **Press** at 0.5 mm and **Lift** at 2 mm to start with.
+3. Leave **Press** at 0.5 mm and **Lift** at 2 mm to start with. Lift can't be set
+   above 5 mm.
 4. **Generate and Export** saves `Board - 0 Index Drill PEN DRY RUN.nc` and so
    on, next to the real files. Run only files named `PEN DRY RUN` with the pen,
    and never with a bit in the spindle: they go below Z0.

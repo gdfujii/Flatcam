@@ -142,7 +142,12 @@ def gcode_cut_extents(text):
             max(p[0] for p in points), max(p[1] for p in points))
 
 
-def gcode_dry_run(text, height, travel, pen=None):
+# Highest (mm above Z0) a dry run moves to. The pen is set with the spindle
+# housing low, so Z0 is high up, close to the upper limit switch.
+DRY_RUN_TOP = 5.0
+
+
+def gcode_dry_run(text, height, travel, pen=None, top=None):
     """
     ``text`` as a rehearsal in the air: the same moves at the same feeds,
     raised so that the lowest is at Z ``height``, and the spindle never
@@ -150,15 +155,24 @@ def gcode_dry_run(text, height, travel, pen=None):
 
     Heights above ``travel``, for tool changes and the job's end, are clear
     of the board already, so they are raised only if needed to stay at or
-    above the raised travel height. Lines that do not move in work
-    coordinates (G10, G28, G30, G53, G92) are left as they are.
+    above the raised travel height.
+
+    Nothing goes higher than ``top``, if given. Z moves whose height above Z0
+    is not known (typed-in G28, G30, G53, or after G91) are then left out.
+    G10 and G92 lines, which set coordinates, are left as they are.
 
     With ``pen``, a pen in place of the tool draws the job: every height
     below Z0 becomes Z -``pen``, and it is lifted to ``height`` for travel.
     A peck drilled hole is marked once.
     """
-    fixed = re.compile(r'G0*(10|28|30|53|92)(?![\d])')
-    z_word = re.compile(r'Z\s*(-?[\d.]+)')
+    fixed = re.compile(r'G0*(10|28|30|53|92)(?![\d])', re.I)
+    machine = re.compile(r'G0*(28|30|53)(?![\d.])', re.I)
+    z_word = re.compile(r'Z\s*([-+]?[\d.]+)', re.I)
+    if top is None:
+        top = float("inf")
+    else:
+        top = math.floor(top * 1e4 + 1e-6) / 1e4  # Not rounded up when written
+    height = min(height, top)
 
     def split(line):
         """(command, comment) of a line."""
@@ -176,12 +190,25 @@ def gcode_dry_run(text, height, travel, pen=None):
         if pen is not None:
             if z < 0:
                 return "Z%.4f" % (height if pecking else -pen)
-            return "Z%.4f" % (height if z <= travel else max(z, height))
-        return "Z%.4f" % (z + lift if z <= travel else max(z, travel + lift))
+            return "Z%.4f" % (height if z <= travel else min(max(z, height), top))
+        return "Z%.4f" % min(z + lift if z <= travel else max(z, travel + lift), top)
 
     result = []
     started = False  # The command before was a spindle start
+    relative = False  # After G91
     for code, comment in lines:
+        if re.search(r'G0*9[01](?![\d.])', code, re.I):
+            relative = bool(re.search(r'G0*91(?![\d.])', code, re.I))
+        if top < float("inf") and (machine.search(code) or relative and not fixed.search(code)):
+            unknown = z_word.search(code)
+            if unknown:
+                code = z_word.sub("", code).rstrip()
+            # G28 and G30 without an axis move all of them
+            if not re.search(r'[XY]', code, re.I) and (
+                    unknown or re.search(r'G0*(28|30)(?![\d.])', code, re.I)):
+                # Modes set on the same line still count
+                code = " ".join(re.findall(r'G0*(?:2[01]|9[01])(?![\d.])', code, re.I))
+                comment = "(Dry run: Z move left out)"
         if started and re.match(r'\s*G0*4(?![\d.])', code):
             started = False
             continue
@@ -191,7 +218,7 @@ def gcode_dry_run(text, height, travel, pen=None):
             code = re.sub(r'M0*[34](?!\d)', "M05", re.sub(r'\s*S\s*[\d.]+', "", code))
             comment = "(Dry run: spindle stays off)" if comment else ""
             started = True
-        elif z_word.search(code) and not fixed.search(code):
+        if z_word.search(code) and not fixed.search(code):
             down = float(z_word.search(code).group(1)) < 0
             if re.search(r'[XY]', code):
                 pecking = False

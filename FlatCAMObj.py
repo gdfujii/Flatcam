@@ -1728,7 +1728,8 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         With ``dry_run`` (a height), the file only rehearses the job, with the
         spindle off and the tool no lower than that (see gcode_dry_run()).
         With ``pen`` too, a pen draws the job, pressed down to Z -``pen`` and
-        lifted to ``dry_run``, without stopping for tool changes.
+        lifted to ``dry_run``, without stopping for tool changes. Neither
+        goes higher than DRY_RUN_TOP, clear of the upper limit switch.
 
         :return: The names of the files written.
         """
@@ -1792,6 +1793,7 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
 
         ## Write
         text = ""
+        top = DRY_RUN_TOP / (25.4 if self.units.upper() == "IN" else 1.0)
         if pen is not None:
             text += "(PEN DRY RUN: for a pen in the pen holder, NOT for a cutting bit)\n" \
                     "(Z0: the pen just touches the paper, its collar resting on the holder)\n" \
@@ -1802,6 +1804,9 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
         elif dry_run is not None:
             text += "(DRY RUN: spindle off, tool stays %.4g %s or more above Z0)\n" % (
                 dry_run, self.units.lower())
+        if dry_run is not None:
+            text += "(Never higher than Z%.4g %s, to stay off the upper limit switch)\n" % (
+                top, self.units.lower())
         if header:
             text += "\n".join(header) + "\n"
         # Jobs generated (or saved in projects) before coordinates were
@@ -1815,7 +1820,7 @@ class FlatCAMCNCjob(FlatCAMObj, CNCjob):
             body = gcode_without_tool_changes(body)
         body = preamble + "\n" + body + postamble
         if dry_run is not None:
-            body = gcode_dry_run(body, dry_run, self.z_move, pen)
+            body = gcode_dry_run(body, dry_run, self.z_move, pen, top)
         text += body
 
         # Plain ASCII only, typed-in text included: machine controllers can

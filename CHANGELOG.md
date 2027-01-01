@@ -346,6 +346,10 @@ ticked to start with, and a hole in more than one of them is drilled once.
     lower. The pauses for bit changes are kept; resume without changing the
     bit to go on with the one fitted.
   - Either way, the index drill file sets X0 Y0 like the real one.
+  - Either way, nothing goes higher than 5 mm above Z0, bit changes and the
+    end of the job included, to stay off the upper limit switch. Typed-in Z
+    moves with `G28`, `G30`, `G53` or after `G91` are left out, since their
+    height above Z0 is not known.
 - **The index holes are drilled in step 0 only**, with any mirror images a
   pin needs. They are left out of step 1.
 - **No needless bit change.** If other holes take the same bit as the index
