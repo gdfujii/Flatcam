@@ -71,7 +71,8 @@ def run_tests():
 
 def start(command):
     with tempfile.TemporaryFile() as log:
-        program = subprocess.Popen(command, cwd=tempfile.mkdtemp(), env=environment(),
+        # With --debug, errors while it runs are printed
+        program = subprocess.Popen(command + ["--debug"], cwd=tempfile.mkdtemp(), env=environment(),
                                    stdout=log, stderr=subprocess.STDOUT)
         time.sleep(25)
         code = program.poll()

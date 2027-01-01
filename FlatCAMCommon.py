@@ -6,6 +6,23 @@
 # MIT Licence                                              #
 ############################################################
 
+import logging
+import sys
+
+# Started with --debug: messages and errors are printed to the console
+DEBUG = "--debug" in sys.argv[1:]
+
+
+def log_to_console(log, message_format):
+    """Prints what is logged to ``log``, if FlatCAM was started with --debug."""
+    if DEBUG:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter(message_format))
+    else:
+        handler = logging.NullHandler()  # Without any, Python prints warnings itself
+    log.addHandler(handler)
+
+
 class LoudDict(dict):
     """
     A Dictionary with a callback for

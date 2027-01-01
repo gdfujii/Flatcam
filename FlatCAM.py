@@ -6,11 +6,13 @@
 # MIT Licence                                              #
 ############################################################
 
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import traceback
+import warnings
 
 # The Python FlatCAM is installed for. Others on the same computer (such as
 # MSYS2's python3, which Git Bash may find first) lack its libraries.
@@ -42,6 +44,7 @@ def run_with_installed_python(error):
 try:
     from PyQt6 import QtCore, QtWidgets
     from FlatCAMApp import App
+    from FlatCAMCommon import DEBUG
 except ModuleNotFoundError as e:
     run_with_installed_python(e)
 
@@ -60,13 +63,31 @@ def debug_trace():
 def excepthook(exc_type, exc_value, exc_tb):
     """
     PyQt6 aborts the application on any exception that escapes a Qt
-    callback unless sys.excepthook is overridden. Print it instead and
-    keep running, as PyQt4 did.
+    callback unless sys.excepthook is overridden. Keep running instead, as
+    PyQt4 did, and print it with --debug. Without, it is shown in FlatCAM.
+    Errors before the window is open are always printed.
     """
-    traceback.print_exception(exc_type, exc_value, exc_tb)
+    if DEBUG or running is None:
+        traceback.print_exception(exc_type, exc_value, exc_tb)
+        return
+    problem = " ".join(("%s: %s" % (exc_type.__name__, exc_value)).split())
+    running.inform.emit("[error] Unexpected error: %s (start FlatCAM with --debug for details)" % problem)
+
+
+running = None  # The App, once it is open
+
+
+def quiet():
+    """Keeps the libraries FlatCAM uses from printing warnings to the console."""
+    if not sys.warnoptions:
+        warnings.simplefilter("ignore")
+    logging.getLogger().addHandler(logging.NullHandler())
+    # Only now that Qt has started: it prints why if it can't
+    QtCore.qInstallMessageHandler(lambda kind, context, message: None)
 
 
 def main():
+    global running
     debug_trace()
     sys.excepthook = excepthook
 
@@ -75,9 +96,11 @@ def main():
     # NOTE: Never talk to the GUI from threads! This is why I commented the above.
 
     app = QtWidgets.QApplication(sys.argv)
+    if not DEBUG:
+        quiet()
     QtCore.QDir.setSearchPaths("share", ["share", "share/flatcam", "/usr/share/flatcam"])
 
-    fc = App()
+    running = App()  # Kept, or it would be deleted
     sys.exit(app.exec())
 
 

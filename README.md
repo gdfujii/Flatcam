@@ -52,6 +52,12 @@ Open a terminal in the folder the file is in.
 
 The last line of each starts FlatCAM. Mind the capitals in `-m FlatCAM`.
 
+FlatCAM prints nothing in the terminal while it runs. To see what it is doing,
+or the details of an error, add `--debug` to the line that starts it:
+`py -m FlatCAM --debug`, or `python FlatCAM.py --debug` from the source folder.
+On Windows the `flatcam` command has no terminal to print to, so use one of
+those there.
+
 Every change on GitHub is checked automatically: the package is installed on
 Windows, macOS and Ubuntu, all tests are run and FlatCAM is started. See the
 [Actions page](https://github.com/gdfujii/Flatcam/actions).

@@ -57,15 +57,13 @@ from svg.path import Path, Line, Arc, CubicBezier, QuadraticBezier, parse_path
 from svgparse import *
 
 import logging
+from FlatCAMCommon import log_to_console
 
 log = logging.getLogger('base2')
 log.setLevel(logging.DEBUG)
 # log.setLevel(logging.WARNING)
 # log.setLevel(logging.INFO)
-formatter = logging.Formatter('[%(levelname)s] %(message)s')
-handler = logging.StreamHandler()
-handler.setFormatter(formatter)
-log.addHandler(handler)
+log_to_console(log, '[%(levelname)s] %(message)s')
 
 
 class ParseError(Exception):
@@ -2621,9 +2619,7 @@ class Gerber (Geometry):
                 self.solid_geometry = self.solid_geometry.difference(new_poly)
 
         except Exception as err:
-            ex_type, ex, tb = sys.exc_info()
-            traceback.print_tb(tb)
-            #print traceback.format_exc()
+            log.error(traceback.format_exc())
 
             log.error("PARSING FAILED. Line %d: %s" % (line_num, gline))
             raise ParseError("Line %d: %s" % (line_num, gline), repr(err))

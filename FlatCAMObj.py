@@ -2078,9 +2078,9 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
             geo_obj.options["cnctooldia"] = tooldia
 
             # Experimental...
-            print("Indexing...")
+            log.debug("Indexing...")
             geo_obj.make_index()
-            print("Done")
+            log.debug("Done")
 
             self.app.inform.emit("Done.")
 
@@ -2162,9 +2162,9 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
             geo_obj.options["cnctooldia"] = tooldia
 
             # Experimental...
-            print("Indexing...")
+            log.debug("Indexing...")
             geo_obj.make_index()
-            print("Done")
+            log.debug("Done")
 
             self.app.inform.emit("Done.")
 
@@ -2173,7 +2173,7 @@ class FlatCAMGeometry(FlatCAMObj, Geometry):
                 app_obj.new_object("geometry", name, gen_paintarea)
             except Exception as e:
                 proc.done()
-                traceback.print_stack()
+                log.error(traceback.format_exc())
                 raise e
             proc.done()
 

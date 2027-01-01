@@ -30,8 +30,11 @@ machines such as the Genmitsu Cubiko.
   Installation in the README.
 - **Restart FlatCAM after updating its code.** A window that was already
   open keeps running the code it started with.
-- Errors inside the program are printed to the console and FlatCAM keeps
-  running. Before, they closed the program.
+- Errors inside the program are shown in FlatCAM, which keeps running.
+  Before, they closed the program.
+- **Quiet console.** Nothing is printed to the console unless FlatCAM is
+  started with `--debug`, which prints debug messages, warnings and the
+  details of errors. If FlatCAM can't start, it still prints why.
 
 ### New: the Tool tab is a cutting tool library
 

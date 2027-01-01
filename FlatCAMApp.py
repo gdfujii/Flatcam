@@ -31,7 +31,7 @@ import ObjectCollection
 from FlatCAMObj import FlatCAMCNCjob, FlatCAMExcellon, FlatCAMGerber, FlatCAMGeometry, FlatCAMObj
 from PlotCanvas import PlotCanvas
 from FlatCAMGUI import FlatCAMGUI, GlobalOptionsUI, FlatCAMActivityView, FlatCAMInfoBar
-from FlatCAMCommon import LoudDict
+from FlatCAMCommon import LoudDict, log_to_console
 from FlatCAMShell import FCShell
 from FlatCAMDraw import FlatCAMDraw
 from FlatCAMProcess import *
@@ -56,11 +56,12 @@ class App(QtCore.QObject):
 
     ## Get Cmd Line Options
     cmd_line_shellfile = ''
-    cmd_line_help = "FlatCam.py --shellfile=<cmd_line_shellfile>"
+    cmd_line_help = "FlatCAM.py [--shellfile=<cmd_line_shellfile>] [--debug]"
     # parse_known_args() leaves alone options meant for others (Qt, test runners)
     _cmd_line_parser = argparse.ArgumentParser(add_help=False)
     _cmd_line_parser.add_argument('-h', action='store_true')
     _cmd_line_parser.add_argument('--shellfile', default='')
+    _cmd_line_parser.add_argument('--debug', action='store_true')  # See FlatCAMCommon.DEBUG
     _cmd_line_args = _cmd_line_parser.parse_known_args()[0]
     if _cmd_line_args.h:
         print(cmd_line_help)
@@ -71,10 +72,7 @@ class App(QtCore.QObject):
     log = logging.getLogger('base')
     log.setLevel(logging.DEBUG)
     # log.setLevel(logging.WARNING)
-    formatter = logging.Formatter('[%(levelname)s][%(threadName)s] %(message)s')
-    handler = logging.StreamHandler()
-    handler.setFormatter(formatter)
-    log.addHandler(handler)
+    log_to_console(log, '[%(levelname)s][%(threadName)s] %(message)s')
 
     ## Version
     version = 8.5

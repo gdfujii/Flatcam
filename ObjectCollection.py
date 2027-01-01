@@ -113,7 +113,7 @@ class ObjectCollection():
 
     def print_list(self):
         for obj in self.object_list:
-            print(obj)
+            FlatCAMApp.App.log.debug(str(obj))
 
     def on_mouse_down(self, event):
         FlatCAMApp.App.log.debug("Mouse button pressed on list")
