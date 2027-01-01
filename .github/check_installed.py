@@ -74,7 +74,10 @@ def start(command):
         log.seek(0)
         output = log.read().decode(errors="replace")
     if code is not None or "Traceback" in output:
-        sys.exit("FlatCAM did not start properly (exit code %s):\n%s" % (code, output[-6000:]))
+        problem = "FlatCAM did not start properly (exit code %s):\n%s" % (code, output[-3000:])
+        if "GITHUB_ACTIONS" in os.environ:  # Shown on the run's page, without the log
+            print("::error::" + problem.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+        sys.exit(problem)
     print("FlatCAM started and kept running.")
 
 
