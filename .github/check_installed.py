@@ -31,6 +31,12 @@ def environment(**more):
                 https_proxy="http://127.0.0.1:9", **more)
 
 
+def report(problem):
+    """Shows ``problem`` on the page of the GitHub Actions run, outside the log."""
+    if "GITHUB_ACTIONS" in os.environ:
+        print("::error::" + problem.replace("%", "%25").replace("\r", "").replace("\n", "%0A"), flush=True)
+
+
 def run_tests():
     sys.path = [p for p in sys.path if os.path.abspath(p or ".") != SOURCE]
     spec = importlib.util.find_spec("FlatCAMApp")
@@ -59,6 +65,7 @@ def run_tests():
             if code != 0:
                 failed.append(name)
                 print("exit code", code, "\n" + output[-6000:], flush=True)
+                report("%s: exit code %s\n%s" % (name, code, output[-3000:]))
     sys.exit("Failed: " + ", ".join(failed) if failed else 0)
 
 
@@ -78,8 +85,7 @@ def start(command):
             libraries = subprocess.run(["ldd", plugin], capture_output=True, text=True).stdout
             output += "\n".join(l for l in libraries.splitlines() if "not found" in l)
         problem = "FlatCAM did not start properly (exit code %s):\n%s" % (code, output[-3000:])
-        if "GITHUB_ACTIONS" in os.environ:  # Shown on the run's page, without the log
-            print("::error::" + problem.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+        report(problem)
         sys.exit(problem)
     print("FlatCAM started and kept running.")
 
