@@ -24,7 +24,40 @@ describes every feature in detail.
 
 You need **Python 3.10 or newer** (tested with 3.14, on Windows 11).
 
-### Windows
+### Install the package
+
+One file, `flatcam-8.5-py3-none-any.whl`, installs on Windows, macOS and Linux.
+It needs Python, and an internet connection to fetch the libraries FlatCAM uses.
+Open a terminal in the folder the file is in.
+
+**Windows** (Python from [python.org](https://www.python.org/downloads/)):
+
+    py -m pip install flatcam-8.5-py3-none-any.whl
+    py -m FlatCAM
+
+**macOS** (Python from python.org, not Homebrew's, which doesn't allow this):
+
+    python3 -m pip install flatcam-8.5-py3-none-any.whl
+    python3 -m FlatCAM
+
+**Linux** (Ubuntu and Debian shown):
+
+    sudo apt install pipx python3-tk libxcb-cursor0
+    pipx install ./flatcam-8.5-py3-none-any.whl
+    flatcam
+
+The last line of each starts FlatCAM. Mind the capitals in `-m FlatCAM`. The
+package has been tested on Windows 11, not yet on macOS or Linux.
+
+Without the file, install straight from GitHub by giving this address in its
+place: `https://github.com/gdfujii/Flatcam/archive/refs/heads/master.zip`
+
+To remove it: `pip uninstall flatcam` (or `pipx uninstall flatcam`), started the
+same way as the install line.
+
+### Or run it from the source folder
+
+**Windows**
 
 1. Install Python from [python.org](https://www.python.org/downloads/).
 2. Get FlatCAM: on GitHub, choose **Code > Download ZIP** and unpack it, or
@@ -43,7 +76,7 @@ You need **Python 3.10 or newer** (tested with 3.14, on Windows 11).
 
        .venv\Scripts\python FlatCAM.py
 
-### Linux and macOS
+**Linux and macOS**
 
 The steps are the same (not tested with this version):
 
@@ -58,9 +91,24 @@ needs and then does the two `.venv` steps.
 
 ### Updating
 
-Close FlatCAM, get the new files (`git pull`, or download the ZIP again), run
-the `pip install` line again, and start it. Your settings are kept in
-`%APPDATA%\FlatCAM` on Windows and `~/.FlatCAM` elsewhere.
+Close FlatCAM first.
+
+- **Package:** run the install line again with the new file, adding
+  `--force-reinstall --no-deps` for pip or `--force` for pipx.
+- **Source folder:** get the new files (`git pull`, or download the ZIP again)
+  and run its `pip install` line again.
+
+Your settings are kept, in `%APPDATA%\FlatCAM` on Windows and `~/.FlatCAM`
+elsewhere.
+
+### Building the package
+
+In the source folder, this writes the `.whl` file to `dist`:
+
+    py -m pip wheel . --no-deps -w dist
+
+Use `python3` instead of `py` on macOS and Linux. The result is the same on
+every system.
 
 ## First-time setup
 
@@ -347,7 +395,7 @@ the real index holes. After that, a pen run would lose the X0 Y0 they set.
 
 | Problem | Try |
 |---|---|
-| FlatCAM says it can't start, or a library is missing | Start it from its folder with `.venv\Scripts\python FlatCAM.py`. |
+| FlatCAM says it can't start, or a library is missing | Start it with the same Python it was installed with, as shown under [Installation](#installation). |
 | The two sides don't line up | Both copper files must be exported as seen from the top. X0 Y0 must not change after `0 Index Drill`. |
 | The bottom copper needs a mirror axis | Choose the index holes in the Double-Sided PCB Tool. |
 | A warning about a drill bit that is not close in size | Add a bit of that size on the Tool tab, or accept the closest one. |

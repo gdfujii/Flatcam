@@ -201,6 +201,9 @@ class App(QtCore.QObject):
             self.app_home = os.path.dirname(sys.executable)
         else:
             self.app_home = os.path.dirname(os.path.realpath(__file__))
+            # Installed as a package, the icons are in a folder of their own
+            if not os.path.isfile(os.path.join(self.app_home, "share", "flatcam_icon16.png")):
+                self.app_home = os.path.join(self.app_home, "flatcam_files")
         App.log.debug("Application path is " + self.app_home)
         App.log.debug("Started in " + os.getcwd())
         os.chdir(self.app_home)

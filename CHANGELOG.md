@@ -25,6 +25,9 @@ machines such as the Genmitsu Cubiko.
   then use. Without FlatCAM's libraries, it restarts itself on Windows with
   Python 3.14 through the `py` launcher. If it can't, it says which Python it
   was started with and how to start it properly (`py -3.14 FlatCAM.py`).
+- **Installable package.** One `.whl` file installs FlatCAM with pip or pipx
+  on Windows, macOS and Linux, with its icons and a `flatcam` command. See
+  Installation in the README.
 - **Restart FlatCAM after updating its code.** A window that was already
   open keeps running the code it started with.
 - Errors inside the program are printed to the console and FlatCAM keeps

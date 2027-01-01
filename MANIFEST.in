@@ -1,9 +1,10 @@
-recursive-include share *.png
-recursive-include share *.svg
+recursive-include share *
 
 include flatcam.desktop
 include LICENSE
 include README.md
+include CHANGELOG.md
+include requirements.txt
 include *.py
 include MANIFEST.in
 
