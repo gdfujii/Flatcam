@@ -54,8 +54,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
-            libxcb-xkb1 libxkbcommon-x11-0 libegl1 libgl1 xvfb
+          sudo apt-get install -y xvfb \
+            libegl1 libgl1 libsm6 libx11-xcb1 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libxkbcommon-x11-0
       - name: Install
         run: python -m pip install dist/*.whl
       - name: Test the installed copy
@@ -76,6 +79,10 @@ jobs:
           path: dist
       - run: |
           sudo apt-get update
-          sudo apt-get install -y pipx python3-tk libxcb-cursor0 xvfb
+          sudo apt-get install -y xvfb pipx python3-tk \
+            libegl1 libgl1 libsm6 libx11-xcb1 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libxkbcommon-x11-0
           pipx install --python /usr/bin/python3 ./dist/*.whl
           xvfb-run -a python3 .github/check_installed.py start "$(pipx environment --value PIPX_BIN_DIR)/flatcam"

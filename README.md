@@ -42,7 +42,11 @@ Open a terminal in the folder the file is in.
 
 **Linux** (Ubuntu and Debian shown):
 
-    sudo apt install pipx python3-tk libxcb-cursor0
+    sudo apt install pipx python3-tk \
+        libegl1 libgl1 libsm6 libx11-xcb1 libxcb-cursor0 \
+        libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+        libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+        libxkbcommon-x11-0
     pipx install ./flatcam-8.5-py3-none-any.whl
     flatcam
 

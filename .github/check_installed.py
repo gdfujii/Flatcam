@@ -74,6 +74,9 @@ def start(command):
         log.seek(0)
         output = log.read().decode(errors="replace")
     if code is not None or "Traceback" in output:
+        for plugin in glob.glob(os.path.join(sys.prefix, "lib/python3*/site-packages/PyQt6/Qt6/plugins/platforms/libqxcb.so")):
+            libraries = subprocess.run(["ldd", plugin], capture_output=True, text=True).stdout
+            output += "\n".join(l for l in libraries.splitlines() if "not found" in l)
         problem = "FlatCAM did not start properly (exit code %s):\n%s" % (code, output[-3000:])
         if "GITHUB_ACTIONS" in os.environ:  # Shown on the run's page, without the log
             print("::error::" + problem.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
