@@ -22,7 +22,7 @@ describes every feature in detail.
 
 ## Installation
 
-You need **Python 3.10 or newer** (tested with 3.14, on Windows 11).
+You need **Python 3.10 or newer** (3.14 is the most tested).
 
 ### Install the package
 
@@ -50,8 +50,11 @@ Open a terminal in the folder the file is in.
     pipx install ./flatcam-8.5-py3-none-any.whl
     flatcam
 
-The last line of each starts FlatCAM. Mind the capitals in `-m FlatCAM`. The
-package has been tested on Windows 11, not yet on macOS or Linux.
+The last line of each starts FlatCAM. Mind the capitals in `-m FlatCAM`.
+
+Every change on GitHub is checked automatically: the package is installed on
+Windows, macOS and Ubuntu, all tests are run and FlatCAM is started. See the
+[Actions page](https://github.com/gdfujii/Flatcam/actions).
 
 Without the file, install straight from GitHub by giving this address in its
 place: `https://github.com/gdfujii/Flatcam/archive/refs/heads/master.zip`
@@ -82,7 +85,7 @@ same way as the install line.
 
 **Linux and macOS**
 
-The steps are the same (not tested with this version):
+The steps are the same:
 
     git clone https://github.com/gdfujii/Flatcam.git
     cd Flatcam
