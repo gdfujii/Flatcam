@@ -10,14 +10,18 @@ import sys
 import traceback
 import urllib.request, urllib.parse, urllib.error
 import argparse
+import atexit
+import gc
 import random
 import logging
 import simplejson as json
 import re
+import weakref
 import webbrowser
 import os
+import threading
 import tkinter
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets, sip
 import time  # Just used for debugging. Double check before removing.
 from xml.dom.minidom import parseString as parse_xml_string
 from contextlib import contextmanager
@@ -44,6 +48,32 @@ import BoardSteps
 import tclCommands
 
 from camlib import *
+
+
+open_apps = weakref.WeakSet()
+
+
+@atexit.register  # After PyQt's own, so it runs before it
+def clean_up_at_exit():
+    """
+    Deletes the Qt objects that are left when Python exits. PyQt would delete
+    them while it goes through a list of them all. Deleting one with others
+    inside, such as the Selected tab of an object no longer selected, can take
+    the next one off that list, and then it crashes, now and then.
+
+    Left to PyQt if a long task is still running: closing does not wait for it.
+    """
+    if QtWidgets.QApplication.instance() is None:
+        return
+    # All of them: each has to be told
+    if not all([app.stop_threads() for app in list(open_apps)]):
+        return
+    here = QtCore.QThread.currentThread()
+    for obj in gc.get_objects():
+        if isinstance(obj, QtCore.QObject) and not sip.isdeleted(obj) and sip.ispyowned(obj) \
+                and not isinstance(obj, QtCore.QCoreApplication) and obj.thread() == here \
+                and not (isinstance(obj, QtCore.QThread) and obj.isRunning()):
+            sip.delete(obj)
 
 
 ########################################
@@ -500,19 +530,8 @@ class App(QtCore.QObject):
         self.thr1.started.connect(self.worker.run)
         self.thr1.start()
 
-        #### Check for updates ####
-        # Separate thread (Not worker)
-        App.log.info("Checking for updates in backgroud (this is version %s)." % str(self.version))
-
-        self.worker2 = Worker(self, name="worker2")
-        self.thr2 = QtCore.QThread()
-        self.worker2.moveToThread(self.thr2)
-        self.thr2.started.connect(self.worker2.run)
-        self.thr2.started.connect(
-                     lambda: self.worker_task.emit({'fcn': self.version_check,
-                                                    'params': [],
-                                                    'worker_name': "worker2"}))
-        self.thr2.start()
+        self.closing = False
+        open_apps.add(self)  # See clean_up_at_exit()
 
         ### Signal handling ###
         ## Custom signals
@@ -654,7 +673,29 @@ class App(QtCore.QObject):
         if post_gui is not None:
             post_gui(self)
 
+        #### Check for updates ####
+        # Waiting for the server can take long. A daemon thread does not keep
+        # the program from closing.
+        App.log.info("Checking for updates in backgroud (this is version %s)." % str(self.version))
+        threading.Thread(target=self.version_check, name="version check", daemon=True).start()
+
         App.log.debug("END of constructor. Releasing control.")
+
+    def stop_threads(self, timeout=1.0):
+        """
+        Stops the background threads, before Python exits. What they
+        are doing is finished first, other waiting tasks are left out.
+
+        :param timeout: Seconds to wait for them, all together.
+        :return: Whether they all stopped.
+        """
+        self.closing = True
+        threads = [self.thr1, self.plotcanvas.cache_thread]
+        for thread in threads:
+            thread.quit()
+        end = time.monotonic() + timeout
+        # In a list, so that each is waited for
+        return all([thread.wait(max(0, int(1000 * (end - time.monotonic())))) for thread in threads])
 
     def init_tcl(self):
         if hasattr(self, 'tcl'):
@@ -4528,7 +4569,8 @@ class App(QtCore.QObject):
         try:
             f = urllib.request.urlopen(full_url)
         except:
-            # App.log.warning("Failed checking for latest version. Could not connect.")
+            if self.closing:
+                return
             self.log.warning("Failed checking for latest version. Could not connect.")
             self.inform.emit("[warning] Failed checking for latest version. Could not connect.")
             return
@@ -4543,6 +4585,8 @@ class App(QtCore.QObject):
             return
 
         f.close()
+        if self.closing:
+            return
 
         ### Latest version?
         if self.version >= data["version"]:

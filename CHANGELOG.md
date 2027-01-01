@@ -32,6 +32,9 @@ machines such as the Genmitsu Cubiko.
   open keeps running the code it started with.
 - Errors inside the program are shown in FlatCAM, which keeps running.
   Before, they closed the program.
+- **No more crash while closing.** PyQt's own clean-up could crash on
+  leftover parts of the window. It was only seen now and then in the tests,
+  after they had passed. They are deleted before it runs.
 - **Quiet console.** Nothing is printed to the console unless FlatCAM is
   started with `--debug`, which prints debug messages, warnings and the
   details of errors. If FlatCAM can't start, it still prints why.
