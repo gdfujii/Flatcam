@@ -5,13 +5,17 @@ The installable package (pyproject.toml) has every module and icon.
 import glob
 import os
 import re
-import tomllib
 import unittest
+
+try:
+    import tomllib
+except ImportError:  # Before Python 3.11
+    tomllib = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(ROOT, "pyproject.toml")), "not the source folder")
+@unittest.skipUnless(tomllib and os.path.exists(os.path.join(ROOT, "pyproject.toml")), "needs the source folder and tomllib")
 class PackageTestCase(unittest.TestCase):
 
     def setUp(self):

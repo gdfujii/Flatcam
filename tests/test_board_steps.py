@@ -12,8 +12,8 @@ import unittest
 from PyQt6 import QtWidgets
 from shapely.geometry import Point
 
+from FlatCAMApp import App  # First: the other modules import each other through it
 import BoardSteps
-from FlatCAMApp import App
 
 
 class BoardStepsTestCase(unittest.TestCase):
